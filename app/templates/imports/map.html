@@ -1,0 +1,172 @@
+{% extends "base.html" %}
+{% set hide_tabs = True %}
+{% block title %}Import Step 2: Map Columns — {{ institution_name or "Collections" }}{% endblock %}
+
+{% block content %}
+<div class="workspace-main">
+  {% include "settings/_sidebar.html" %}
+
+  <main class="content-area" style="padding:24px;">
+    <div style="max-width:1080px;display:flex;flex-direction:column;gap:20px;">
+      <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap;">
+        <div>
+          <div style="font-size:13px;color:var(--text-secondary);margin-bottom:4px;">
+            <a href="/settings/import/{{ meta.token }}/preview">1. Upload &amp; preview</a> &nbsp;→&nbsp; <strong>Step 2 of 4: Map columns</strong> &nbsp;→&nbsp; 3. Validate &amp; dry run &nbsp;→&nbsp; 4. Commit
+          </div>
+          <h1 class="object-title" style="font-size:26px;">Map spreadsheet columns</h1>
+          <div style="font-size:14px;color:var(--text-secondary);">
+            Match each column in <strong>{{ meta.filename }}</strong> to a catalog field, a custom field, or Ignore.
+          </div>
+        </div>
+
+        <button type="button" class="btn" onclick="document.getElementById('wizard-new-cf-dialog').showModal()">+ Create new custom field</button>
+      </div>
+
+      {% if flash_message %}
+      <div class="alert alert-success" role="status" style="margin:0;">{{ flash_message }}</div>
+      {% endif %}
+      {% if error_message %}
+      <div class="alert alert-error" role="alert" style="margin:0;">{{ error_message }}</div>
+      {% endif %}
+
+      {% if saved_mappings %}
+      <form method="post" action="/settings/import/{{ meta.token }}/load-mapping" class="card" style="padding:14px;display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+        <label for="saved_mapping_select" style="font-weight:500;">Reuse saved mapping:</label>
+        <select id="saved_mapping_select" name="mapping_id" class="form-control" style="max-width:280px;padding:6px 10px;font-size:14px;">
+          {% for sm in saved_mappings %}
+          <option value="{{ sm.id }}">{{ sm.name }}</option>
+          {% endfor %}
+        </select>
+        <button type="submit" class="btn btn-sm">Apply saved mapping</button>
+      </form>
+      {% endif %}
+
+      <form method="post" action="/settings/import/{{ meta.token }}/map">
+        <div class="spreadsheet-wrap" style="margin:0 0 20px;">
+          <table class="spreadsheet-table" style="min-width:640px;">
+            <thead>
+              <tr>
+                <th style="width:240px;">Spreadsheet column</th>
+                <th>Sample values</th>
+                <th style="width:280px;">Map to database field</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for h in parsed.headers %}
+              {% set col_idx = loop.index0 %}
+              {% set cur_target = meta.mapping.get(col_idx|string, 'ignore') %}
+              <tr>
+                <td style="font-weight:600;">{{ h }}</td>
+                <td style="color:var(--text-secondary);font-size:13px;">{{ sample_col_values.get(col_idx) or "—" }}</td>
+                <td>
+                  <select name="col_{{ col_idx }}" class="form-control" style="padding:6px 10px;font-size:14px;" aria-label="Map column {{ h }}">
+                    <option value="ignore" {% if cur_target == 'ignore' %}selected{% endif %}>— Ignore column —</option>
+                    <optgroup label="Core catalog fields">
+                      {% for fkey, flabel, _ in core_fields %}
+                      <option value="{{ fkey }}" {% if cur_target == fkey %}selected{% endif %}>{{ flabel }}</option>
+                      {% endfor %}
+                    </optgroup>
+                    {% if custom_defs %}
+                    <optgroup label="Custom fields">
+                      {% for defn in custom_defs %}
+                      {% set cf_key = 'cf:' ~ defn.id %}
+                      <option value="{{ cf_key }}" {% if cur_target == cf_key %}selected{% endif %}>{{ defn.label }} ({{ defn.field_type }})</option>
+                      {% endfor %}
+                    </optgroup>
+                    {% endif %}
+                    <optgroup label="Media linking">
+                      <option value="special:image_filenames" {% if cur_target == 'special:image_filenames' %}selected{% endif %}>Image filename(s)</option>
+                    </optgroup>
+                  </select>
+                </td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+
+        <div class="card" style="margin-bottom:20px;">
+          <h2 class="detail-section-title">Options &amp; reusable template</h2>
+          <div class="form-grid-2">
+            <div class="form-group">
+              <label for="mv_delim">Multi-value delimiter (for Materials &amp; Keywords)</label>
+              <input id="mv_delim" type="text" name="multi_value_delimiter" class="form-control" maxlength="4" value="{{ meta.multi_value_delimiter or ';' }}">
+              <div class="form-help">Splits cells such as <span class="mono">Cotton; indigo dye</span> cleanly.</div>
+            </div>
+            <div class="form-group">
+              <label for="img_folder">Local image folder path on server (optional)</label>
+              <input id="img_folder" type="text" name="image_folder" class="form-control mono" value="{{ meta.image_folder or '' }}" placeholder="e.g. /home/museum/photos">
+              <div class="form-help">Used when a column is mapped to <em>Image filename(s)</em>.</div>
+            </div>
+          </div>
+
+          <div style="display:flex;gap:24px;flex-wrap:wrap;margin-bottom:16px;">
+            <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+              <input type="checkbox" name="auto_create_locations" value="true" {% if meta.auto_create_locations %}checked{% endif %} style="width:16px;height:16px;accent-color:var(--accent);">
+              <span>Auto-create new locations not yet in the managed location list</span>
+            </label>
+            <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+              <input type="checkbox" name="auto_add_choices" value="true" {% if meta.auto_add_choices %}checked{% endif %} style="width:16px;height:16px;accent-color:var(--accent);">
+              <span>Allow new values on Choice custom fields</span>
+            </label>
+          </div>
+
+          <div class="form-group" style="margin-bottom:0;max-width:420px;">
+            <label for="save_map_name">Save this column mapping for reuse (optional)</label>
+            <input id="save_map_name" type="text" name="save_mapping_name" class="form-control" maxlength="120" placeholder="e.g. Legacy PastPerfect Export">
+          </div>
+        </div>
+
+        <div style="display:flex;justify-content:space-between;gap:12px;">
+          <a href="/settings/import/{{ meta.token }}/preview" class="btn">‹ Back to preview</a>
+          <button type="submit" class="btn btn-primary">Validate &amp; run dry-run →</button>
+        </div>
+      </form>
+    </div>
+  </main>
+</div>
+
+{# Inline Create Custom Field Modal inside Step 2 #}
+<dialog id="wizard-new-cf-dialog" class="modal-dialog" aria-labelledby="wiz-cf-title">
+  <form method="post" action="/settings/import/{{ meta.token }}/custom-field">
+    <div class="modal-header">
+      <h2 id="wiz-cf-title">Create custom field</h2>
+      <button type="button" class="btn btn-sm" onclick="document.getElementById('wizard-new-cf-dialog').close()">Close</button>
+    </div>
+    <div class="modal-body">
+      <div class="form-group">
+        <label for="wiz_cf_label">Field label *</label>
+        <input id="wiz_cf_label" type="text" name="label" class="form-control" required maxlength="120" placeholder="e.g. Donor Country, Old Box #">
+      </div>
+      <div class="form-group">
+        <label for="wiz_cf_type">Field type</label>
+        <select id="wiz_cf_type" name="field_type" class="form-control" onchange="document.getElementById('wiz-cf-choices').style.display=(this.value==='choice'?'block':'none');">
+          <option value="text">Text</option>
+          <option value="number">Number</option>
+          <option value="date">Date</option>
+          <option value="choice">Choice dropdown</option>
+        </select>
+      </div>
+      <div class="form-group" id="wiz-cf-choices" style="display:none;">
+        <label for="wiz_cf_choices_raw">Allowed choices (comma-separated)</label>
+        <input id="wiz_cf_choices_raw" type="text" name="choices_raw" class="form-control" placeholder="e.g. Gift, Purchase, Bequest">
+      </div>
+      <div class="form-group" style="margin-bottom:0;">
+        <label for="wiz_cf_col">Immediately map column (optional)</label>
+        <select id="wiz_cf_col" name="map_column_index" class="form-control">
+          <option value="">— Do not auto-assign —</option>
+          {% for h in parsed.headers %}
+          <option value="{{ loop.index0 }}">{{ h }}</option>
+          {% endfor %}
+        </select>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button type="button" class="btn" onclick="document.getElementById('wizard-new-cf-dialog').close()">Cancel</button>
+      <button type="submit" class="btn btn-primary">Create field</button>
+    </div>
+  </form>
+</dialog>
+{% endblock %}
+
+{% block footer_left %}<span>Import wizard · Step 2 of 4</span>{% endblock %}

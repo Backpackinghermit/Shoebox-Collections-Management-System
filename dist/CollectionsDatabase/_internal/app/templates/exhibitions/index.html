@@ -1,0 +1,496 @@
+{% extends "base.html" %}
+{% block title %}Exhibitions — {{ institution_name or "Collections" }}{% endblock %}
+
+{% block content %}
+<div class="workspace-main">
+  <aside class="sidebar" aria-label="Exhibitions">
+    <button
+      type="button"
+      class="btn btn-primary btn-block"
+      style="margin-bottom:6px;"
+      onclick="openNewExhibitionDialog()"
+    >+ New exhibition</button>
+
+    <div class="sidebar-heading">Exhibitions</div>
+    {% if active_planned %}
+      {% for exh, cnt in active_planned %}
+      <a
+        href="/exhibitions?id={{ exh.id }}"
+        class="sidebar-item {% if active_exhibition and active_exhibition.id == exh.id %}active{% endif %}"
+      >
+        <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{{ exh.name }}</span>
+        <span class="sidebar-count">{{ cnt }}</span>
+      </a>
+      {% endfor %}
+    {% else %}
+      <div style="padding:6px 10px;font-size:13px;color:var(--text-secondary);">None active or planned</div>
+    {% endif %}
+
+    {% if past_exhibitions %}
+    <details {% if active_exhibition and active_exhibition.status == 'past' %}open{% endif %} style="margin-top:8px;">
+      <summary class="sidebar-item" style="cursor:pointer;list-style:none;">
+        <span>Past exhibitions</span>
+        <span class="sidebar-count">{{ past_exhibitions|length }}</span>
+      </summary>
+      <div style="display:flex;flex-direction:column;gap:2px;margin-top:4px;padding-left:6px;">
+        {% for exh, cnt in past_exhibitions %}
+        <a
+          href="/exhibitions?id={{ exh.id }}"
+          class="sidebar-item {% if active_exhibition and active_exhibition.id == exh.id %}active{% endif %}"
+        >
+          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{{ exh.name }}</span>
+          <span class="sidebar-count">{{ cnt }}</span>
+        </a>
+        {% endfor %}
+      </div>
+    </details>
+    {% endif %}
+  </aside>
+
+  <main class="content-area">
+    {% if flash_message %}
+    <div style="padding:14px 24px 0;">
+      <div class="alert alert-success" role="status" style="margin:0;">{{ flash_message }}</div>
+    </div>
+    {% endif %}
+
+    {% if conflict_error %}
+    <div style="padding:14px 24px 0;">
+      <div class="alert alert-warning" role="alert" style="margin:0;">
+        <strong>Concurrent edit conflict:</strong> {{ conflict_error }}
+      </div>
+    </div>
+    {% endif %}
+
+    {% if error_message %}
+    <div style="padding:14px 24px 0;">
+      <div class="alert alert-error" role="alert" style="margin:0;">{{ error_message }}</div>
+    </div>
+    {% endif %}
+
+    {% if active_exhibition %}
+    <div class="table-action-bar" style="align-items:flex-start;padding-top:18px;">
+      <div>
+        <h1 class="object-title" style="font-size:28px;margin-bottom:4px;">{{ active_exhibition.name }}</h1>
+        <div style="font-size:14px;color:var(--text-secondary);">
+          {{ active_exhibition.venue or "Venue TBD" }}
+          {% if active_exhibition.opens_on %} &nbsp;·&nbsp; Opens {{ active_exhibition.opens_on.strftime('%b %-d, %Y') }}{% endif %}
+          {% if active_exhibition.closes_on %} &nbsp;·&nbsp; Closes {{ active_exhibition.closes_on.strftime('%b %-d, %Y') }}{% endif %}
+          {% if active_exhibition.curator %} &nbsp;·&nbsp; Curator: {{ active_exhibition.curator }}{% endif %}
+        </div>
+        {% if active_exhibition.notes %}
+        <div style="font-size:13px;color:var(--text-secondary);margin-top:4px;">{{ active_exhibition.notes }}</div>
+        {% endif %}
+      </div>
+      <div class="header-spacer"></div>
+      <button type="button" class="btn" onclick="document.getElementById('exhibition-details-dialog').showModal()">Details</button>
+      <a href="/exhibitions/{{ active_exhibition.id }}/checklist" class="btn">Print checklist</a>
+      <button type="button" class="btn btn-primary" onclick="document.getElementById('add-exhibition-objects-dialog').showModal()">+ Add objects</button>
+    </div>
+
+    {% if checklist_items %}
+    <div class="spreadsheet-wrap">
+      <table class="spreadsheet-table" aria-label="Exhibition objects">
+        <thead>
+          <tr>
+            <th style="width:76px;">#</th>
+            <th style="width:52px;" aria-label="Thumbnail"></th>
+            <th>Accession #</th>
+            <th>Title</th>
+            <th>Case / position</th>
+            <th>Mount</th>
+            <th>Prep status</th>
+            <th>Notes</th>
+            <th style="width:84px;"></th>
+          </tr>
+        </thead>
+        <tbody id="exhibition-tbody" data-exhibition-id="{{ active_exhibition.id }}">
+          {% for entry in checklist_items %}
+          {% set eo = entry.item %}
+          {% set obj = entry.obj %}
+          {% set form_id = 'eo-form-' ~ eo.id %}
+          <tr
+            class="exh-row"
+            draggable="true"
+            data-item-id="{{ eo.id }}"
+            ondragstart="handleExhDragStart(event)"
+            ondragover="handleExhDragOver(event)"
+            ondrop="handleExhDrop(event)"
+          >
+            <td style="white-space:nowrap;">
+              <span class="row-pos-num" style="display:inline-block;min-width:18px;font-weight:600;cursor:grab;" title="Drag row to reorder">{{ entry.position }}</span>
+              <form method="post" action="/exhibitions/{{ active_exhibition.id }}/items/{{ eo.id }}/move" style="display:inline;margin:0;">
+                <input type="hidden" name="direction" value="up">
+                <button type="submit" class="th-filter-btn" aria-label="Move {{ obj.title }} up" title="Move up">↑</button>
+              </form>
+              <form method="post" action="/exhibitions/{{ active_exhibition.id }}/items/{{ eo.id }}/move" style="display:inline;margin:0;">
+                <input type="hidden" name="direction" value="down">
+                <button type="submit" class="th-filter-btn" aria-label="Move {{ obj.title }} down" title="Move down">↓</button>
+              </form>
+            </td>
+            <td>
+              {% if entry.thumb_path %}
+              <img src="/media/{{ entry.thumb_path }}" alt="" class="obj-thumb" loading="lazy">
+              {% else %}
+              <div class="obj-thumb" aria-hidden="true"></div>
+              {% endif %}
+            </td>
+            <td class="mono"><a href="/objects/{{ obj.id }}">{{ obj.accession_number }}</a></td>
+            <td style="font-weight:600;"><a href="/objects/{{ obj.id }}" style="color:inherit;">{{ obj.title }}</a></td>
+            <td>
+              <input
+                type="text"
+                name="case_position"
+                form="{{ form_id }}"
+                value="{{ eo.case_position or '' }}"
+                placeholder="e.g. Case 1"
+                aria-label="Case or position for {{ obj.title }}"
+                style="border:1px solid transparent;border-bottom-color:var(--border);padding:4px 6px;width:120px;background:transparent;font-size:14px;"
+              >
+            </td>
+            <td>
+              <input
+                type="text"
+                name="mount_type"
+                form="{{ form_id }}"
+                value="{{ eo.mount_type or '' }}"
+                placeholder="e.g. Flat mount"
+                aria-label="Mount for {{ obj.title }}"
+                style="border:1px solid transparent;border-bottom-color:var(--border);padding:4px 6px;width:125px;background:transparent;font-size:14px;"
+              >
+            </td>
+            <td>
+              {% set prep_dot = 'dot-green' if eo.prep_status == 'done' else ('dot-amber' if eo.prep_status == 'scheduled' else 'dot-neutral') %}
+              <span class="status-dot {{ prep_dot }}">
+                <select
+                  name="prep_status"
+                  form="{{ form_id }}"
+                  aria-label="Prep status for {{ obj.title }}"
+                  style="border:1px solid var(--border);border-radius:4px;padding:3px 6px;background:var(--surface);font-size:13px;"
+                >
+                  <option value="not_started" {% if eo.prep_status == 'not_started' %}selected{% endif %}>Not started</option>
+                  <option value="scheduled" {% if eo.prep_status == 'scheduled' %}selected{% endif %}>Scheduled</option>
+                  <option value="done" {% if eo.prep_status == 'done' %}selected{% endif %}>Done</option>
+                </select>
+              </span>
+            </td>
+            <td>
+              <input
+                type="text"
+                name="notes"
+                form="{{ form_id }}"
+                value="{{ eo.notes or '' }}"
+                placeholder="Add note…"
+                aria-label="Exhibition note for {{ obj.title }}"
+                style="border:0;border-bottom:1px solid var(--border);padding:4px 6px;width:100%;min-width:140px;background:transparent;font-size:14px;"
+              >
+            </td>
+            <td style="white-space:nowrap;text-align:right;">
+              <form
+                id="{{ form_id }}"
+                method="post"
+                action="/exhibitions/{{ active_exhibition.id }}/items/{{ eo.id }}/update"
+                style="display:inline;margin:0;"
+              >
+                <button type="submit" class="btn btn-sm">Save</button>
+              </form>
+              <form
+                method="post"
+                action="/exhibitions/{{ active_exhibition.id }}/items/{{ eo.id }}/remove"
+                style="display:inline;margin:0;"
+              >
+                <button type="submit" class="th-filter-btn" style="color:var(--chip-red);font-size:15px;" title="Remove from exhibition" aria-label="Remove {{ obj.title }} from exhibition">×</button>
+              </form>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <div style="padding:0 24px;">
+      <div class="card" style="text-align:center;padding:44px 24px;">
+        <h2 style="font-family:var(--font-serif);margin:0 0 8px;">No objects in this exhibition yet</h2>
+        <p style="color:var(--text-secondary);margin:0 0 16px;">Add objects from your catalog to track cases, mounts, and preparation status.</p>
+        <button type="button" class="btn btn-primary" onclick="document.getElementById('add-exhibition-objects-dialog').showModal()">+ Add objects</button>
+      </div>
+    </div>
+    {% endif %}
+
+    {# Edit Exhibition Details Modal (with optimistic locking version) #}
+    {% set d = draft_details if draft_details is not none else {} %}
+    {% set use_draft = draft_details is not none %}
+    <dialog id="exhibition-details-dialog" class="modal-dialog" aria-labelledby="exh-details-title">
+      <form method="post" action="/exhibitions/{{ active_exhibition.id }}/edit">
+        <input type="hidden" name="version" value="{{ active_exhibition.version }}">
+        <div class="modal-header">
+          <h2 id="exh-details-title">Exhibition details</h2>
+          <button type="button" class="btn btn-sm" onclick="document.getElementById('exhibition-details-dialog').close()">Close</button>
+        </div>
+        <div class="modal-body">
+          {% if conflict_error %}
+          <div class="alert alert-warning" role="alert">
+            {{ conflict_error }} Your draft is preserved below over version {{ active_exhibition.version }}.
+          </div>
+          {% endif %}
+          <div class="form-group">
+            <label for="edit_exh_name">Name *</label>
+            <input id="edit_exh_name" type="text" name="name" class="form-control" required maxlength="200" value="{{ d.get('name', '') if use_draft else active_exhibition.name }}">
+          </div>
+          <div class="form-grid-2">
+            <div class="form-group">
+              <label for="edit_exh_opens">Opens</label>
+              <input id="edit_exh_opens" type="date" name="opens_on" class="form-control" value="{{ d.get('opens_on', '') if use_draft else (active_exhibition.opens_on.isoformat() if active_exhibition.opens_on else '') }}">
+            </div>
+            <div class="form-group">
+              <label for="edit_exh_closes">Closes</label>
+              <input id="edit_exh_closes" type="date" name="closes_on" class="form-control" value="{{ d.get('closes_on', '') if use_draft else (active_exhibition.closes_on.isoformat() if active_exhibition.closes_on else '') }}">
+            </div>
+          </div>
+          <div class="form-grid-2">
+            <div class="form-group">
+              <label for="edit_exh_venue">Venue / Gallery</label>
+              <input id="edit_exh_venue" type="text" name="venue" class="form-control" maxlength="200" value="{{ d.get('venue', '') if use_draft else (active_exhibition.venue or '') }}">
+            </div>
+            <div class="form-group">
+              <label for="edit_exh_curator">Curator</label>
+              <input id="edit_exh_curator" type="text" name="curator" class="form-control" maxlength="160" value="{{ d.get('curator', '') if use_draft else (active_exhibition.curator or '') }}">
+            </div>
+          </div>
+          <div class="form-group">
+            <label for="edit_exh_status">Status</label>
+            {% set st_val = d.get('status', active_exhibition.status) if use_draft else active_exhibition.status %}
+            <select id="edit_exh_status" name="status" class="form-control">
+              <option value="planned" {% if st_val == 'planned' %}selected{% endif %}>Planned</option>
+              <option value="current" {% if st_val == 'current' %}selected{% endif %}>Current / On view</option>
+              <option value="past" {% if st_val == 'past' %}selected{% endif %}>Past exhibition</option>
+            </select>
+          </div>
+          <div class="form-group" style="margin-bottom:0;">
+            <label for="edit_exh_notes">Notes</label>
+            <textarea id="edit_exh_notes" name="notes" class="form-control" rows="2">{{ d.get('notes', '') if use_draft else (active_exhibition.notes or '') }}</textarea>
+          </div>
+        </div>
+        <div class="modal-footer" style="justify-content:space-between;">
+          <button
+            type="submit"
+            form="delete-exhibition-form"
+            class="btn btn-danger"
+          >Delete exhibition</button>
+          <div style="display:flex;gap:8px;">
+            <button type="button" class="btn" onclick="document.getElementById('exhibition-details-dialog').close()">Cancel</button>
+            <button type="submit" class="btn btn-primary">Save details</button>
+          </div>
+        </div>
+      </form>
+      <form id="delete-exhibition-form" method="post" action="/exhibitions/{{ active_exhibition.id }}/delete" onsubmit="return confirm('Delete exhibition {{ active_exhibition.name }}? Catalog objects will NOT be deleted.');" style="margin:0;"></form>
+    </dialog>
+
+    {# + Add Objects to Exhibition Dialog #}
+    <dialog id="add-exhibition-objects-dialog" class="modal-dialog" style="max-width:580px;" aria-labelledby="add-exh-obj-title">
+      <form method="post" action="/exhibitions/{{ active_exhibition.id }}/objects/add">
+        <div class="modal-header">
+          <h2 id="add-exh-obj-title">Add objects to {{ active_exhibition.name }}</h2>
+          <button type="button" class="btn btn-sm" onclick="document.getElementById('add-exhibition-objects-dialog').close()">Close</button>
+        </div>
+        <div class="modal-body">
+          <div class="form-group">
+            <label for="exh-picker-search">Search catalog by title, accession #, or maker</label>
+            <input
+              id="exh-picker-search"
+              type="search"
+              class="form-control"
+              placeholder="Type to filter objects…"
+              hx-get="/exhibitions/picker?exhibition_id={{ active_exhibition.id }}"
+              hx-trigger="input changed delay:200ms, search"
+              hx-target="#exh-picker-results"
+              name="q"
+            >
+          </div>
+          <div id="exh-picker-results" class="form-group">
+            {% include "exhibitions/_picker_results.html" %}
+          </div>
+          <div class="form-group" style="margin-bottom:0;">
+            <label for="exh-acc-paste">Or enter accession numbers (comma-separated)</label>
+            <input id="exh-acc-paste" type="text" name="accession_numbers" class="form-control mono" placeholder="e.g. 1987.014.003, 1992.022.001">
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn" onclick="document.getElementById('add-exhibition-objects-dialog').close()">Cancel</button>
+          <button type="submit" class="btn btn-primary">Add selected objects</button>
+        </div>
+      </form>
+    </dialog>
+
+    {% else %}
+    {# Empty State when Exhibitions module has 0 exhibitions #}
+    <div style="padding:36px 24px;">
+      <div class="card" style="max-width:560px;margin:24px auto;text-align:center;padding:48px 28px;">
+        <h1 class="object-title" style="font-size:26px;margin-bottom:8px;">No exhibitions yet</h1>
+        <p style="color:var(--text-secondary);margin:0 0 20px;">
+          Create an exhibition checklist to group objects, assign cases and mounts, track preparation status, and print gallery checklists.
+        </p>
+        <button type="button" class="btn btn-primary" onclick="openNewExhibitionDialog()">+ Create first exhibition</button>
+      </div>
+    </div>
+    {% endif %}
+  </main>
+</div>
+
+{# New Exhibition Dialog matching Mockup 3 #}
+<dialog id="new-exhibition-dialog" class="modal-dialog" aria-labelledby="new-exh-title">
+  <form method="post" action="/exhibitions/new">
+    <input type="hidden" name="selected_ids" id="new-exh-selected-ids" value="">
+    <input type="hidden" name="search_q" id="new-exh-search-q" value="">
+    <input type="hidden" name="search_scope" id="new-exh-search-scope" value="all">
+    <div class="modal-header">
+      <h2 id="new-exh-title">New exhibition</h2>
+      <button type="button" class="btn btn-sm" onclick="document.getElementById('new-exhibition-dialog').close()">Close</button>
+    </div>
+    <div class="modal-body">
+      <div class="form-group">
+        <label for="new_exh_name">Name *</label>
+        <input id="new_exh_name" type="text" name="name" class="form-control" required maxlength="200" placeholder="e.g. Spring Textile Display">
+      </div>
+      <div class="form-grid-2">
+        <div class="form-group">
+          <label for="new_exh_opens">Opens</label>
+          <input id="new_exh_opens" type="date" name="opens_on" class="form-control">
+        </div>
+        <div class="form-group">
+          <label for="new_exh_closes">Closes</label>
+          <input id="new_exh_closes" type="date" name="closes_on" class="form-control">
+        </div>
+      </div>
+      <div class="form-grid-2">
+        <div class="form-group">
+          <label for="new_exh_venue">Venue / Gallery</label>
+          <input id="new_exh_venue" type="text" name="venue" class="form-control" maxlength="200" placeholder="e.g. Gallery 2">
+        </div>
+        <div class="form-group">
+          <label for="new_exh_curator">Curator</label>
+          <input id="new_exh_curator" type="text" name="curator" class="form-control" maxlength="160">
+        </div>
+      </div>
+
+      <fieldset style="border:0;padding:0;margin:0 0 16px;display:flex;flex-direction:column;gap:8px;">
+        <legend style="font-weight:500;padding:0;margin-bottom:6px;">Start with</legend>
+        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+          <input type="radio" name="start_with" value="empty" checked>
+          <span>An empty list</span>
+        </label>
+        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+          <input type="radio" name="start_with" value="selected" id="new-exh-radio-selected" disabled>
+          <span id="new-exh-label-selected">Selected objects in All Objects (none selected)</span>
+        </label>
+        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+          <input type="radio" name="start_with" value="search" id="new-exh-radio-search" disabled>
+          <span id="new-exh-label-search">Current search results (no active search)</span>
+        </label>
+      </fieldset>
+
+      <div class="form-group" style="margin-bottom:0;">
+        <label for="new_exh_notes">Notes (optional)</label>
+        <textarea id="new_exh_notes" name="notes" class="form-control" rows="2"></textarea>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button type="button" class="btn" onclick="document.getElementById('new-exhibition-dialog').close()">Cancel</button>
+      <button type="submit" class="btn btn-primary">Create exhibition</button>
+    </div>
+  </form>
+</dialog>
+
+<script>
+  function openNewExhibitionDialog() {
+    try {
+      const selIds = sessionStorage.getItem("collections_selected_ids") || "";
+      const selCnt = parseInt(sessionStorage.getItem("collections_selected_count") || "0", 10);
+      const lastQ = sessionStorage.getItem("collections_last_q") || "";
+      const lastScope = sessionStorage.getItem("collections_last_scope") || "all";
+      const lastCnt = sessionStorage.getItem("collections_last_count") || "0";
+
+      const selInput = document.getElementById("new-exh-selected-ids");
+      const selRadio = document.getElementById("new-exh-radio-selected");
+      const selLabel = document.getElementById("new-exh-label-selected");
+      if (selInput) selInput.value = selIds;
+      if (selRadio && selLabel) {
+        selRadio.disabled = selCnt <= 0;
+        selLabel.textContent = selCnt > 0
+          ? "The " + selCnt + " objects selected in All Objects"
+          : "Selected objects in All Objects (none selected)";
+      }
+
+      const qInput = document.getElementById("new-exh-search-q");
+      const scInput = document.getElementById("new-exh-search-scope");
+      const qRadio = document.getElementById("new-exh-radio-search");
+      const qLabel = document.getElementById("new-exh-label-search");
+      if (qInput) qInput.value = lastQ;
+      if (scInput) scInput.value = lastScope;
+      if (qRadio && qLabel) {
+        qRadio.disabled = !lastQ;
+        qLabel.textContent = lastQ
+          ? "The " + lastCnt + " current search results for “" + lastQ + "”"
+          : "Current search results (no active search)";
+      }
+    } catch (e) {}
+
+    const dlg = document.getElementById("new-exhibition-dialog");
+    if (dlg) dlg.showModal();
+  }
+
+  let draggedExhRow = null;
+  function handleExhDragStart(evt) {
+    draggedExhRow = evt.currentTarget;
+    evt.dataTransfer.effectAllowed = "move";
+  }
+  function handleExhDragOver(evt) {
+    evt.preventDefault();
+    evt.dataTransfer.dropEffect = "move";
+  }
+  function handleExhDrop(evt) {
+    evt.preventDefault();
+    const targetRow = evt.currentTarget;
+    if (!draggedExhRow || draggedExhRow === targetRow) return;
+    const tbody = document.getElementById("exhibition-tbody");
+    if (!tbody) return;
+    const rows = Array.from(tbody.querySelectorAll("tr.exh-row"));
+    const fromIdx = rows.indexOf(draggedExhRow);
+    const toIdx = rows.indexOf(targetRow);
+    if (fromIdx < toIdx) {
+      targetRow.after(draggedExhRow);
+    } else {
+      targetRow.before(draggedExhRow);
+    }
+    const updatedRows = Array.from(tbody.querySelectorAll("tr.exh-row"));
+    updatedRows.forEach((r, idx) => {
+      const num = r.querySelector(".row-pos-num");
+      if (num) num.textContent = String(idx + 1);
+    });
+    const orderedIds = updatedRows.map((r) => r.getAttribute("data-item-id")).join(",");
+    const exhId = tbody.getAttribute("data-exhibition-id");
+    const body = new URLSearchParams({ ordered_ids: orderedIds });
+    fetch("/exhibitions/" + exhId + "/reorder", {
+      method: "POST",
+      headers: { "HX-Request": "true", "Content-Type": "application/x-www-form-urlencoded" },
+      body: body.toString(),
+    });
+  }
+
+  {% if open_details_modal %}
+  document.addEventListener("DOMContentLoaded", function () {
+    const dlg = document.getElementById("exhibition-details-dialog");
+    if (dlg) dlg.showModal();
+  });
+  {% endif %}
+</script>
+{% endblock %}
+
+{% block footer_left %}
+  {% if active_exhibition %}
+  <span>{{ checklist_items|length }} objects in this exhibition</span>
+  <span>Drag rows or use ↑ ↓ to reorder</span>
+  {% else %}
+  <span>0 exhibitions</span>
+  {% endif %}
+{% endblock %}

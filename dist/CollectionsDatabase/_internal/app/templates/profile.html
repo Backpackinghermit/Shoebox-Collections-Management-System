@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}Profile — {{ institution_name or "Collections" }}{% endblock %}
+
+{% block content %}
+<main class="auth-container" style="max-width:560px;">
+  <div class="card">
+    <h1 style="font-family:var(--font-serif);font-size:22px;margin:0 0 16px;">Profile &amp; password</h1>
+    {% if message %}
+    <div class="alert alert-success" role="status">{{ message }}</div>
+    {% endif %}
+    {% if error %}
+    <div class="alert alert-error" role="alert">{{ error }}</div>
+    {% endif %}
+
+    <p><strong>Username:</strong> <span class="mono">{{ current_user.username }}</span></p>
+    <p><strong>Display name:</strong> {{ current_user.display_name }}</p>
+    <p><strong>Role:</strong> {{ current_user.role|title }}</p>
+
+    <hr style="border:0;border-top:1px solid var(--border);margin:20px 0;">
+
+    <form action="/profile/password" method="post">
+      <h2 style="font-size:16px;margin:0 0 12px;">Change password</h2>
+      <div class="form-group">
+        <label for="current_password">Current password</label>
+        <input type="password" id="current_password" name="current_password" class="form-control" required>
+      </div>
+      <div class="form-group">
+        <label for="new_password">New password</label>
+        <input type="password" id="new_password" name="new_password" class="form-control" minlength="8" required>
+      </div>
+      <button type="submit" class="btn btn-primary">Update password</button>
+    </form>
+  </div>
+</main>
+{% endblock %}

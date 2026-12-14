@@ -1,0 +1,242 @@
+{% extends "base.html" %}
+{% set hide_tabs = True %}
+{% block title %}Features — {{ institution_name or "Collections" }}{% endblock %}
+
+{% block content %}
+<div class="workspace-main">
+  {% include "settings/_sidebar.html" %}
+
+  <main class="content-area" style="padding:28px 40px;">
+    <div style="max-width:760px;display:flex;flex-direction:column;gap:22px;">
+      <div>
+        <h1 class="object-title" style="font-size:30px;margin-bottom:6px;">Features</h1>
+        <p style="margin:0;color:var(--text-secondary);font-size:15px;">
+          Turn features on or off to match how your institution works. Turning one off hides it; your data is kept and comes back if you turn it on again.
+        </p>
+      </div>
+
+      {% if flash_message %}
+      <div class="alert alert-success" role="status" style="margin:0;">{{ flash_message }}</div>
+      {% endif %}
+      {% if error_message %}
+      <div class="alert alert-error" role="alert" style="margin:0;">{{ error_message }}</div>
+      {% endif %}
+
+      <div class="feature-list">
+        {% for row in feature_rows %}
+        {% set mod = row.definition %}
+        {% set summary = row.summary %}
+        <div class="feature-row">
+          <div style="flex:1;">
+            <div class="feature-row-title">{{ mod.label }}</div>
+            <div class="feature-row-sub">{{ summary.status_line }}</div>
+          </div>
+
+          {% if row.enabled %}
+            {% if summary.records > 0 %}
+            <button
+              type="button"
+              class="switch-hit"
+              role="switch"
+              aria-checked="true"
+              aria-label="Turn off {{ mod.label }}"
+              onclick="document.getElementById('turn-off-dialog-{{ row.key }}').showModal()"
+            >
+              <span class="switch-track"></span>
+            </button>
+            {% else %}
+            <form method="post" action="/settings/features/{{ row.key }}/toggle" style="margin:0;">
+              <input type="hidden" name="enabled" value="false">
+              <button
+                type="submit"
+                class="switch-hit"
+                role="switch"
+                aria-checked="true"
+                aria-label="Turn off {{ mod.label }}"
+              >
+                <span class="switch-track"></span>
+              </button>
+            </form>
+            {% endif %}
+          {% else %}
+          <form method="post" action="/settings/features/{{ row.key }}/toggle" style="margin:0;">
+            <input type="hidden" name="enabled" value="true">
+            <button
+              type="submit"
+              class="switch-hit"
+              role="switch"
+              aria-checked="false"
+              aria-label="Turn on {{ mod.label }}"
+            >
+              <span class="switch-track off"></span>
+            </button>
+          </form>
+          {% endif %}
+        </div>
+        {% endfor %}
+
+        {# Locked Core Modules Row matching Mockup 6 #}
+        <div class="feature-row">
+          <div style="flex:1;">
+            <div class="feature-row-title">Objects and Recent</div>
+            <div class="feature-row-sub">Always on</div>
+          </div>
+          <button
+            type="button"
+            class="switch-hit"
+            role="switch"
+            aria-checked="true"
+            aria-label="Objects and Recent (Always on)"
+            disabled
+          >
+            <span class="switch-track"></span>
+          </button>
+        </div>
+      </div>
+
+      {# Advanced Section: Permanent Module Data Erase (Rule 3) #}
+      <details style="margin-top:20px;border:1px solid var(--border);border-radius:8px;padding:16px 20px;background:var(--bg);">
+        <summary style="cursor:pointer;font-weight:600;font-size:15px;color:var(--text);">
+          Advanced · Permanently erase module data
+        </summary>
+        <p style="margin:10px 0 16px;font-size:14px;color:var(--text-secondary);">
+          Turning a feature off above only hides it. Only use the actions below if you want to permanently erase all records inside a module while keeping your catalog objects intact. An automatic backup archive is saved to your backups folder first.
+        </p>
+
+        <div style="display:flex;flex-direction:column;gap:12px;">
+          {% for row in feature_rows %}
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;padding:12px 14px;background:var(--surface);border:1px solid var(--border);border-radius:6px;flex-wrap:wrap;">
+            <div>
+              <div style="font-weight:600;">Erase all {{ row.definition.label }} data</div>
+              <div style="font-size:13px;color:var(--text-secondary);">
+                Current stored records: {{ row.summary.status_line }} · Catalog objects themselves are never deleted.
+              </div>
+            </div>
+            <button
+              type="button"
+              class="btn btn-sm"
+              style="color:var(--chip-red);border-color:var(--chip-red);"
+              {% if demo_mode %}disabled title="Disabled in Demo Mode"{% else %}onclick="document.getElementById('erase-dialog-{{ row.key }}').showModal()"{% endif %}
+            >Erase all {{ row.definition.label }} data…</button>
+          </div>
+          {% endfor %}
+        </div>
+      </details>
+    </div>
+  </main>
+</div>
+
+{# Turn-Off Confirmation Dialogs (Mockup 6 + Rule 4) #}
+{% for row in feature_rows %}
+{% set mod = row.definition %}
+{% set summary = row.summary %}
+<dialog
+  id="turn-off-dialog-{{ row.key }}"
+  class="modal-dialog"
+  role="alertdialog"
+  aria-labelledby="turn-off-title-{{ row.key }}"
+  style="max-width:520px;"
+>
+  <form method="post" action="/settings/features/{{ row.key }}/toggle">
+    <input type="hidden" name="enabled" value="false">
+    <div style="padding:24px;display:flex;flex-direction:column;gap:14px;">
+      <h2 id="turn-off-title-{{ row.key }}" style="margin:0;font-family:var(--font-serif);font-size:24px;">
+        Turn off {{ mod.label }}?
+      </h2>
+
+      <p style="margin:0;font-size:15px;">
+        Your {{ summary.records }} {{ mod.list_type }}{{ '' if summary.records == 1 else 's' }}
+        and the {{ summary.linked_objects }} object{{ '' if summary.linked_objects == 1 else 's' }} in them
+        will be <strong>hidden, not deleted</strong>. Turn {{ mod.label }} back on at any time and everything returns as it was. Backups still include this data.
+      </p>
+
+      {% if summary.active_warnings > 0 %}
+      <div class="alert alert-warning" style="margin:0;">
+        <div style="font-weight:600;margin-bottom:6px;">
+          Active or overdue loans exist ({{ summary.active_warnings }} active{% if summary.overdue_count %}, {{ summary.overdue_count }} overdue{% endif %})
+        </div>
+        <div style="font-size:13px;margin-bottom:10px;">
+          Turning off Loans will hide due-date reminders and loan tracking screens until Loans is turned back on.
+        </div>
+        <label style="display:flex;align-items:flex-start;gap:8px;cursor:pointer;font-weight:500;">
+          <input
+            type="checkbox"
+            name="acknowledge_warnings"
+            value="true"
+            required
+            style="width:18px;height:18px;margin-top:2px;accent-color:var(--accent);"
+            onchange="document.getElementById('confirm-off-btn-{{ row.key }}').disabled = !this.checked;"
+          >
+          <span>I understand there are active/overdue loans and still want to hide Loans</span>
+        </label>
+      </div>
+      {% endif %}
+
+      <div style="font-size:14px;color:var(--text-secondary);">
+        {% if row.key == 'loans' %}
+        Objects marked “On loan” keep their status value.
+        {% else %}
+        Objects currently on view keep their status.
+        {% endif %}
+      </div>
+
+      <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:4px;">
+        <button type="button" class="btn" onclick="document.getElementById('turn-off-dialog-{{ row.key }}').close()">
+          Keep {{ mod.label }} on
+        </button>
+        <button
+          type="submit"
+          id="confirm-off-btn-{{ row.key }}"
+          class="btn btn-primary"
+          {% if summary.active_warnings > 0 %}disabled{% endif %}
+        >
+          Turn off {{ mod.label }}
+        </button>
+      </div>
+    </div>
+  </form>
+</dialog>
+
+{# Advanced Permanent Erase Confirmation Dialog (Rule 3) #}
+<dialog
+  id="erase-dialog-{{ row.key }}"
+  class="modal-dialog"
+  role="alertdialog"
+  aria-labelledby="erase-title-{{ row.key }}"
+  style="max-width:520px;"
+>
+  <form method="post" action="/settings/features/{{ row.key }}/erase">
+    <div class="modal-header">
+      <h2 id="erase-title-{{ row.key }}">Erase all {{ mod.label }} data?</h2>
+      <button type="button" class="btn btn-sm" onclick="document.getElementById('erase-dialog-{{ row.key }}').close()">Close</button>
+    </div>
+    <div class="modal-body">
+      <p style="margin:0 0 12px;">
+        This will permanently delete all <strong>{{ summary.records }}</strong> {{ mod.list_type }} record{{ '' if summary.records == 1 else 's' }} (unlinking {{ summary.linked_objects }} object{{ '' if summary.linked_objects == 1 else 's' }}). Your catalog objects themselves will not be deleted.
+      </p>
+      <div class="alert alert-warning" style="font-size:13px;">
+        An automatic safety backup (<span class="mono">collections_safety_pre_erase_{{ row.key }}_*.zip</span>) will be created in your backup folder before any records are erased.
+      </div>
+      <div class="form-group" style="margin-bottom:0;">
+        <label for="erase_confirm_{{ row.key }}">Type <span class="mono">{{ row.erase_phrase }}</span> to confirm *</label>
+        <input
+          id="erase_confirm_{{ row.key }}"
+          type="text"
+          name="confirmation_text"
+          class="form-control mono"
+          required
+          autocomplete="off"
+          placeholder="{{ row.erase_phrase }}"
+        >
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button type="button" class="btn" onclick="document.getElementById('erase-dialog-{{ row.key }}').close()">Cancel</button>
+      <button type="submit" class="btn btn-danger">Back up &amp; erase {{ mod.label }} data</button>
+    </div>
+  </form>
+</dialog>
+{% endfor %}
+{% endblock %}
+
+{% block footer_left %}<span>Settings · Features</span>{% endblock %}

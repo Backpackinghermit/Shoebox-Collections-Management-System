@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% block title %}Checklist: {{ exhibition.name }} — {{ institution_name or "Collections" }}{% endblock %}
+
+{% block content %}
+<div style="background:var(--surface);flex:1;padding:24px;">
+  <div style="max-width:960px;margin:0 auto;">
+    <div class="no-print" style="display:flex;align-items:center;justify-content:space-between;margin-bottom:20px;">
+      <a href="/exhibitions?id={{ exhibition.id }}" class="btn">‹ Back to exhibition</a>
+      <button type="button" class="btn btn-primary" onclick="window.print()">Print checklist</button>
+    </div>
+
+    <div style="border-bottom:2px solid #1B2420;padding-bottom:14px;margin-bottom:18px;">
+      <div style="font-size:12px;text-transform:uppercase;letter-spacing:0.06em;color:#4A5750;">
+        {{ institution_name or "Collections" }} · Exhibition Checklist
+      </div>
+      <h1 style="font-family:var(--font-serif);font-size:28px;margin:4px 0 6px;">{{ exhibition.name }}</h1>
+      <div style="font-size:14px;color:#4A5750;">
+        {{ exhibition.venue or "Venue TBD" }}
+        {% if exhibition.opens_on %} · Opens {{ exhibition.opens_on }}{% endif %}
+        {% if exhibition.closes_on %} · Closes {{ exhibition.closes_on }}{% endif %}
+        {% if exhibition.curator %} · Curator: {{ exhibition.curator }}{% endif %}
+      </div>
+    </div>
+
+    <table class="spreadsheet-table" style="border:1px solid var(--border);min-width:0;">
+      <thead>
+        <tr>
+          <th style="width:36px;">✓</th>
+          <th style="width:40px;">#</th>
+          <th>Accession #</th>
+          <th>Title &amp; Maker</th>
+          <th>Dimensions</th>
+          <th>Case / Mount</th>
+          <th>Prep</th>
+          <th>Notes</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for entry in checklist_items %}
+        {% set eo = entry.item %}
+        {% set obj = entry.obj %}
+        <tr>
+          <td><span style="display:inline-block;width:14px;height:14px;border:1.5px solid #1B2420;border-radius:2px;"></span></td>
+          <td>{{ entry.position }}</td>
+          <td class="mono">{{ obj.accession_number }}</td>
+          <td>
+            <div style="font-weight:600;">{{ obj.title }}</div>
+            {% if obj.maker %}<div style="font-size:12px;color:#4A5750;">{{ obj.maker }}</div>{% endif %}
+          </td>
+          <td>{{ obj.dimensions or "—" }}</td>
+          <td>{{ eo.case_position or "—" }}{% if eo.mount_type %} / {{ eo.mount_type }}{% endif %}</td>
+          <td>{{ eo.prep_status|replace('_', ' ')|title }}</td>
+          <td>{{ eo.notes or "" }}</td>
+        </tr>
+        {% else %}
+        <tr>
+          <td colspan="8" style="text-align:center;color:var(--text-secondary);padding:24px;">No objects in checklist.</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}
+
+{% block footer_left %}<span>Exhibition checklist · {{ checklist_items|length }} objects</span>{% endblock %}

@@ -1,0 +1,92 @@
+{% extends "base.html" %}
+{% set hide_tabs = True %}
+{% block title %}Import Step 1: Preview — {{ institution_name or "Collections" }}{% endblock %}
+
+{% block content %}
+<div class="workspace-main">
+  {% include "settings/_sidebar.html" %}
+
+  <main class="content-area" style="padding:24px;">
+    <div style="max-width:1080px;display:flex;flex-direction:column;gap:20px;">
+      <div>
+        <div style="font-size:13px;color:var(--text-secondary);margin-bottom:4px;">
+          <strong>Step 1 of 4: Upload &amp; preview</strong> &nbsp;→&nbsp; 2. Map columns &nbsp;→&nbsp; 3. Validate &amp; dry run &nbsp;→&nbsp; 4. Commit
+        </div>
+        <h1 class="object-title" style="font-size:26px;">Preview: {{ meta.filename }}</h1>
+        <div style="font-size:14px;color:var(--text-secondary);">
+          Detected <strong>{{ parsed.total_data_rows }}</strong> data row(s) and <strong>{{ parsed.headers|length }}</strong> column(s).
+        </div>
+      </div>
+
+      <form method="post" action="/settings/import/{{ meta.token }}/preview" class="card" style="padding:16px;">
+        <div style="display:flex;align-items:flex-end;gap:16px;flex-wrap:wrap;">
+          {% if meta.ext != '.xlsx' %}
+          <div class="form-group" style="margin-bottom:0;min-width:170px;">
+            <label for="imp_encoding">Character encoding</label>
+            <select id="imp_encoding" name="encoding" class="form-control">
+              {% for enc in ['utf-8-sig', 'utf-8', 'cp1252', 'latin-1', 'utf-16'] %}
+              <option value="{{ enc }}" {% if parsed.encoding == enc %}selected{% endif %}>{{ enc }}</option>
+              {% endfor %}
+              {% if parsed.encoding not in ['utf-8-sig', 'utf-8', 'cp1252', 'latin-1', 'utf-16'] %}
+              <option value="{{ parsed.encoding }}" selected>{{ parsed.encoding }}</option>
+              {% endif %}
+            </select>
+          </div>
+          <div class="form-group" style="margin-bottom:0;min-width:150px;">
+            <label for="imp_delimiter">Column delimiter</label>
+            <select id="imp_delimiter" name="delimiter" class="form-control">
+              <option value="," {% if parsed.delimiter == ',' %}selected{% endif %}>Comma (,)</option>
+              <option value=";" {% if parsed.delimiter == ';' %}selected{% endif %}>Semicolon (;)</option>
+              <option value="\t" {% if parsed.delimiter == '\t' %}selected{% endif %}>Tab (\t)</option>
+              <option value="|" {% if parsed.delimiter == '|' %}selected{% endif %}>Pipe (|)</option>
+            </select>
+          </div>
+          {% endif %}
+
+          <div class="form-group" style="margin-bottom:0;width:140px;">
+            <label for="imp_header_row">Header row #</label>
+            <input id="imp_header_row" type="number" min="1" max="25" name="header_row" value="{{ parsed.header_row }}" class="form-control">
+          </div>
+
+          <button type="submit" name="next_action" value="reparse" class="btn">Re-parse preview</button>
+          <div class="header-spacer"></div>
+          <a href="/settings/import-export" class="btn">Cancel</a>
+          <button type="submit" name="next_action" value="continue" class="btn btn-primary">Continue to column mapping →</button>
+        </div>
+      </form>
+
+      <div>
+        <h2 class="detail-section-title">First {{ parsed.preview_rows|length }} row(s)</h2>
+        {% if parsed.headers %}
+        <div class="spreadsheet-wrap" style="margin:0;">
+          <table class="spreadsheet-table">
+            <thead>
+              <tr>
+                {% for h in parsed.headers %}
+                <th>{{ h }}</th>
+                {% endfor %}
+              </tr>
+            </thead>
+            <tbody>
+              {% for row in parsed.preview_rows %}
+              <tr>
+                {% for cell in row %}
+                <td>{{ cell or "—" }}</td>
+                {% endfor %}
+              </tr>
+              {% else %}
+              <tr>
+                <td colspan="{{ parsed.headers|length }}" style="text-align:center;color:var(--text-secondary);padding:20px;">No data rows found below header row.</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% endif %}
+      </div>
+    </div>
+  </main>
+</div>
+{% endblock %}
+
+{% block footer_left %}<span>Import wizard · Step 1 of 4</span>{% endblock %}

@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}Label: {{ obj.accession_number }} — {{ institution_name or "Collections" }}{% endblock %}
+
+{% block content %}
+<div style="background:var(--surface);flex:1;padding:24px;">
+  <div style="max-width:640px;margin:0 auto;">
+    <div class="no-print" style="display:flex;align-items:center;justify-content:space-between;margin-bottom:20px;">
+      <a href="/objects/{{ obj.id }}" class="btn">‹ Back to object</a>
+      <button type="button" class="btn btn-primary" onclick="window.print()">Print label</button>
+    </div>
+
+    <div style="border:2px solid #1B2420;border-radius:6px;padding:28px;background:#FFFFFF;">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:20px;border-bottom:1px solid #C9D1C8;padding-bottom:16px;margin-bottom:16px;">
+        <div>
+          <div style="font-size:12px;text-transform:uppercase;letter-spacing:0.06em;color:#4A5750;margin-bottom:4px;">
+            {{ institution_name or "Collections" }}
+          </div>
+          <h1 style="font-family:var(--font-serif);font-size:26px;margin:0 0 6px;">{{ obj.title }}</h1>
+          <div style="font-size:15px;color:#1B2420;">
+            {{ obj.maker or "Unknown maker" }}{% if obj.date_display %}, {{ obj.date_display }}{% endif %}
+          </div>
+        </div>
+        <div class="mono" style="font-size:15px;font-weight:600;padding:4px 10px;border:1px solid #1B2420;border-radius:4px;white-space:nowrap;">
+          {{ obj.accession_number }}
+        </div>
+      </div>
+
+      <div style="display:grid;grid-template-columns:{% if primary_image %}140px 1fr{% else %}1fr{% endif %};gap:20px;align-items:start;">
+        {% if primary_image %}
+        <img src="/media/{{ primary_image.thumb_path }}" alt="" style="width:140px;height:140px;object-fit:cover;border:1px solid #C9D1C8;border-radius:4px;">
+        {% endif %}
+        <div style="display:flex;flex-direction:column;gap:8px;font-size:14px;">
+          {% if obj.medium %}<div><strong>Materials:</strong> {{ obj.medium }}</div>{% endif %}
+          {% if obj.dimensions %}<div><strong>Dimensions:</strong> {{ obj.dimensions }}</div>{% endif %}
+          {% if obj.current_location %}<div><strong>Location:</strong> {{ obj.current_location.full_path }}</div>{% endif %}
+          {% if obj.credit_line %}<div><strong>Credit:</strong> {{ obj.credit_line }}</div>{% endif %}
+          {% if obj.description %}<div style="margin-top:6px;line-height:1.5;">{{ obj.description }}</div>{% endif %}
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block footer_left %}<span>Printable catalog label for {{ obj.accession_number }}</span>{% endblock %}

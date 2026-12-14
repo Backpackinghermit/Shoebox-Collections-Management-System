@@ -1,0 +1,202 @@
+{% extends "base.html" %}
+{% block title %}First-time setup — Collections{% endblock %}
+
+{% block content %}
+<main class="setup-container">
+  <div style="margin-bottom:20px;">
+    <h1 style="font-family:var(--font-serif);font-size:28px;font-weight:600;margin:0;">Let’s set up your collection</h1>
+    <p style="color:var(--text-secondary);margin:6px 0 0;">Three quick steps. You can change any of these later in Settings.</p>
+  </div>
+
+  {% if error %}
+  <div class="alert alert-error" role="alert">{{ error }}</div>
+  {% endif %}
+
+  <form action="/setup" method="post" class="card">
+    <div class="form-group">
+      <label for="institution_name">Institution name</label>
+      <input type="text" id="institution_name" name="institution_name" class="form-control" value="{{ form.institution_name or '' }}" placeholder="e.g. Oakridge Historical Society" required>
+    </div>
+
+    <hr style="border:0;border-top:1px solid var(--border);margin:20px 0;">
+
+    <h2 style="font-family:var(--font-serif);font-size:18px;margin:0 0 12px;">First administrator account</h2>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+      <div class="form-group">
+        <label for="admin_username">Username</label>
+        <input type="text" id="admin_username" name="admin_username" class="form-control" value="{{ form.admin_username or 'admin' }}" required>
+      </div>
+      <div class="form-group">
+        <label for="admin_display_name">Display name</label>
+        <input type="text" id="admin_display_name" name="admin_display_name" class="form-control" value="{{ form.admin_display_name or 'Administrator' }}" required>
+      </div>
+    </div>
+    <div class="form-group">
+      <label for="admin_password">Password</label>
+      <input type="password" id="admin_password" name="admin_password" class="form-control" minlength="8" required>
+      <div class="form-help">At least 8 characters.</div>
+    </div>
+
+    <hr style="border:0;border-top:1px solid var(--border);margin:20px 0;">
+
+    <h2 style="font-family:var(--font-serif);font-size:18px;margin:0 0 6px;">What do you need besides the object list?</h2>
+    <p class="form-help" style="margin:0 0 12px;">Objects and Recent are always included. Turning a feature off later only hides it; nothing is deleted.</p>
+
+    <label class="checkbox-card">
+      <input type="checkbox" name="enable_exhibitions" value="true" checked>
+      <div>
+        <div style="font-weight:600;">Exhibitions</div>
+        <div class="form-help">Plan exhibitions, track which objects are in each, and print checklists.</div>
+      </div>
+    </label>
+
+    <label class="checkbox-card">
+      <input type="checkbox" name="enable_loans" value="true">
+      <div>
+        <div style="font-weight:600;">Loans (Outgoing &amp; Incoming)</div>
+        <div class="form-help">Track objects you lend out and objects you borrow, with due dates and paperwork steps.</div>
+      </div>
+    </label>
+
+    <hr style="border:0;border-top:1px solid var(--border);margin:20px 0;">
+
+    <div class="form-grid-2">
+      <div class="form-group">
+        <label for="backup_frequency">How often should we back up?</label>
+        <select id="backup_frequency" name="backup_frequency" class="form-control">
+          <option value="daily" selected>Every day</option>
+          <option value="weekly">Every week</option>
+          <option value="manual">Manual only</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label for="backup_dir">Automatic backup folder (local or external drive)</label>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <input type="text" id="backup_dir" name="backup_dir" class="form-control mono" value="{{ default_backup_dir }}" style="font-size:13px;flex:1;">
+          <button type="button" class="btn" onclick="openSetupFolderPicker()">Browse…</button>
+        </div>
+      </div>
+    </div>
+
+    <hr style="border:0;border-top:1px solid var(--border);margin:20px 0;">
+
+    <fieldset style="border:0;padding:0;margin:0 0 18px;">
+      <legend style="font-family:var(--font-serif);font-size:18px;font-weight:600;margin-bottom:8px;">How would you like to start?</legend>
+      <label class="checkbox-card">
+        <input type="radio" name="start_action" value="empty" checked style="width:18px;height:18px;margin-top:2px;accent-color:var(--accent);">
+        <div>
+          <div style="font-weight:600;">Start with an empty collection</div>
+          <div class="form-help">Go straight to All Objects and add records one by one.</div>
+        </div>
+      </label>
+      <label class="checkbox-card">
+        <input type="radio" name="start_action" value="import_spreadsheet" style="width:18px;height:18px;margin-top:2px;accent-color:var(--accent);">
+        <div>
+          <div style="font-weight:600;">Import from a spreadsheet (.csv / .xlsx)</div>
+          <div class="form-help">Open the Import Wizard immediately to bring in your existing Excel or CSV catalog.</div>
+        </div>
+      </label>
+      <label class="checkbox-card" style="margin-bottom:0;">
+        <input type="radio" name="start_action" value="restore_backup" style="width:18px;height:18px;margin-top:2px;accent-color:var(--accent);">
+        <div>
+          <div style="font-weight:600;">Import / restore from an existing database backup (.zip)</div>
+          <div class="form-help">Open Backup &amp; restore immediately to load an archive from another computer.</div>
+        </div>
+      </label>
+    </fieldset>
+
+    <div style="display:flex;justify-content:flex-end;margin-top:20px;">
+      <button type="submit" class="btn btn-primary">Finish setup</button>
+    </div>
+  </form>
+</main>
+
+<dialog id="setup-folder-dialog" class="modal-dialog" aria-labelledby="setup-fp-title" style="max-width:560px;">
+  <div class="modal-header">
+    <h2 id="setup-fp-title">Choose backup folder</h2>
+    <button type="button" class="btn btn-sm" onclick="document.getElementById('setup-folder-dialog').close()">Close</button>
+  </div>
+  <div class="modal-body" style="display:flex;flex-direction:column;gap:12px;">
+    <div id="sfp-roots" style="display:flex;gap:6px;flex-wrap:wrap;"></div>
+    <div style="display:flex;align-items:center;gap:8px;">
+      <button type="button" id="sfp-up" class="btn btn-sm" onclick="sfpGoParent()">↑ Up</button>
+      <div id="sfp-path" class="mono" style="font-size:12px;color:var(--text-secondary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;"></div>
+    </div>
+    <div id="sfp-list" style="border:1px solid var(--border);border-radius:6px;max-height:220px;overflow-y:auto;background:var(--surface);"></div>
+  </div>
+  <div class="modal-footer">
+    <button type="button" class="btn" onclick="document.getElementById('setup-folder-dialog').close()">Cancel</button>
+    <button type="button" class="btn btn-primary" onclick="sfpUse()">Use this folder</button>
+  </div>
+</dialog>
+
+<script>
+  let _sfpCur = "", _sfpParent = null;
+  function openSetupFolderPicker() {
+    const inp = document.getElementById("backup_dir");
+    const startPath = inp ? inp.value.trim() : "";
+    const body = new URLSearchParams();
+    if (startPath) body.set("path", startPath);
+
+    fetch("/setup/fs/pick", { method: "POST", body: body, credentials: "same-origin" })
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        if (data && data.supported) {
+          if (!data.cancelled && data.path && inp) {
+            inp.value = data.path;
+          }
+          return;
+        }
+        document.getElementById("setup-folder-dialog").showModal();
+        sfpLoad(startPath);
+      })
+      .catch(function () {
+        document.getElementById("setup-folder-dialog").showModal();
+        sfpLoad(startPath);
+      });
+  }
+  function sfpLoad(p) {
+    fetch("/setup/fs/browse" + (p ? ("?path=" + encodeURIComponent(p)) : ""))
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        _sfpCur = data.current_path || "";
+        _sfpParent = data.parent_path || null;
+        document.getElementById("sfp-path").textContent = _sfpCur;
+        document.getElementById("sfp-up").disabled = !_sfpParent;
+        const roots = document.getElementById("sfp-roots");
+        roots.innerHTML = "";
+        (data.quick_roots || []).forEach(function (rt) {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.className = "chip";
+          b.textContent = rt.label;
+          b.onclick = function () { sfpLoad(rt.path); };
+          roots.appendChild(b);
+        });
+        const list = document.getElementById("sfp-list");
+        list.innerHTML = "";
+        const dirs = data.directories || [];
+        if (!dirs.length) {
+          list.innerHTML = '<div style="padding:12px;color:var(--text-secondary);font-size:13px;">No subfolders here.</div>';
+          return;
+        }
+        dirs.forEach(function (d) {
+          const row = document.createElement("button");
+          row.type = "button";
+          row.className = "dropdown-item";
+          row.style.borderBottom = "1px solid var(--border-subtle)";
+          row.style.borderRadius = "0";
+          row.textContent = "📁 " + d.name;
+          row.onclick = function () { sfpLoad(d.path); };
+          list.appendChild(row);
+        });
+      });
+  }
+  function sfpGoParent() { if (_sfpParent) sfpLoad(_sfpParent); }
+  function sfpUse() {
+    const inp = document.getElementById("backup_dir");
+    if (inp && _sfpCur) inp.value = _sfpCur;
+    document.getElementById("setup-folder-dialog").close();
+  }
+</script>
+{% endblock %}

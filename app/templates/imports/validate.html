@@ -1,0 +1,147 @@
+{% extends "base.html" %}
+{% set hide_tabs = True %}
+{% block title %}Import Step 3 &amp; 4: Validate &amp; Dry Run — {{ institution_name or "Collections" }}{% endblock %}
+
+{% block content %}
+<div class="workspace-main">
+  {% include "settings/_sidebar.html" %}
+
+  <main class="content-area" style="padding:24px;">
+    <div style="max-width:1080px;display:flex;flex-direction:column;gap:20px;">
+      <div>
+        <div style="font-size:13px;color:var(--text-secondary);margin-bottom:4px;">
+          <a href="/settings/import/{{ meta.token }}/preview">1. Preview</a> &nbsp;→&nbsp;
+          <a href="/settings/import/{{ meta.token }}/map">2. Map columns</a> &nbsp;→&nbsp;
+          <strong>Step 3 &amp; 4: Validate &amp; dry run</strong> &nbsp;→&nbsp; Commit
+        </div>
+        <h1 class="object-title" style="font-size:26px;">Validation &amp; dry run: {{ meta.filename }}</h1>
+      </div>
+
+      {% if error_message %}
+      <div class="alert alert-error" role="alert" style="margin:0;">{{ error_message }}</div>
+      {% endif %}
+
+      {# Existing-Record Conflict Mode Selector #}
+      <div class="card" style="padding:16px;">
+        <div style="font-weight:600;margin-bottom:10px;">When an Accession # already exists in your database:</div>
+        <div style="display:flex;gap:12px;flex-wrap:wrap;">
+          <a
+            href="/settings/import/{{ meta.token }}/validate?mode=skip"
+            class="btn {% if meta.mode == 'skip' %}btn-primary{% endif %}"
+          >Skip existing</a>
+          <a
+            href="/settings/import/{{ meta.token }}/validate?mode=update"
+            class="btn {% if meta.mode == 'update' %}btn-primary{% endif %}"
+          >Update existing by Accession #</a>
+          <a
+            href="/settings/import/{{ meta.token }}/validate?mode=create_new"
+            class="btn {% if meta.mode == 'create_new' %}btn-primary{% endif %}"
+          >Import as new (flag existing as errors)</a>
+        </div>
+      </div>
+
+      {# Dry-Run Summary Metrics #}
+      <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(160px, 1fr));gap:12px;">
+        <div class="card" style="padding:16px;">
+          <div style="font-size:12px;color:var(--text-secondary);text-transform:uppercase;font-weight:600;">Objects to create</div>
+          <div class="mono" style="font-size:28px;font-weight:600;color:var(--accent);">{{ plan.to_create }}</div>
+        </div>
+        <div class="card" style="padding:16px;">
+          <div style="font-size:12px;color:var(--text-secondary);text-transform:uppercase;font-weight:600;">Objects to update</div>
+          <div class="mono" style="font-size:28px;font-weight:600;color:var(--chip-blue);">{{ plan.to_update }}</div>
+        </div>
+        <div class="card" style="padding:16px;">
+          <div style="font-size:12px;color:var(--text-secondary);text-transform:uppercase;font-weight:600;">Rows to skip</div>
+          <div class="mono" style="font-size:28px;font-weight:600;">{{ plan.to_skip }}</div>
+        </div>
+        <div class="card" style="padding:16px;">
+          <div style="font-size:12px;color:var(--text-secondary);text-transform:uppercase;font-weight:600;">Errors</div>
+          <div class="mono" style="font-size:28px;font-weight:600;color:{{ 'var(--chip-red)' if plan.error_count else 'var(--text)' }};">{{ plan.error_count }}</div>
+        </div>
+        <div class="card" style="padding:16px;">
+          <div style="font-size:12px;color:var(--text-secondary);text-transform:uppercase;font-weight:600;">Warnings</div>
+          <div class="mono" style="font-size:28px;font-weight:600;color:{{ 'var(--chip-amber)' if plan.warning_count else 'var(--text)' }};">{{ plan.warning_count }}</div>
+        </div>
+      </div>
+
+      {# Validation Issues & Downloadable CSV Error Report #}
+      {% if plan.issues %}
+      <div>
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;gap:12px;flex-wrap:wrap;">
+          <h2 class="detail-section-title" style="margin:0;">Validation findings ({{ plan.issues|length }})</h2>
+          <a href="/settings/import/{{ meta.token }}/errors.csv" class="btn btn-sm">Download error report (CSV)</a>
+        </div>
+        <div class="spreadsheet-wrap" style="margin:0;max-height:320px;overflow-y:auto;">
+          <table class="spreadsheet-table" style="min-width:600px;">
+            <thead>
+              <tr>
+                <th style="width:80px;">Row</th>
+                <th style="width:140px;">Accession #</th>
+                <th style="width:160px;">Column</th>
+                <th style="width:110px;">Severity</th>
+                <th>Message</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for iss in plan.issues[:200] %}
+              <tr>
+                <td class="mono">{{ iss.row_number if iss.row_number > 0 else "—" }}</td>
+                <td class="mono">{{ iss.accession_number or "—" }}</td>
+                <td>{{ iss.column }}</td>
+                <td>
+                  {% if iss.severity == 'error' %}
+                  <span class="status-dot dot-red">Error</span>
+                  {% else %}
+                  <span class="status-dot dot-amber">Warning</span>
+                  {% endif %}
+                </td>
+                <td>{{ iss.message }}</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+      {% else %}
+      <div class="alert alert-success" style="margin:0;">
+        All {{ plan.total_rows }} row(s) passed validation with zero errors or warnings.
+      </div>
+      {% endif %}
+
+      {# Atomic Commit Form #}
+      <form method="post" action="/settings/import/{{ meta.token }}/commit" class="card" style="padding:18px;">
+        <input type="hidden" name="mode" value="{{ meta.mode }}">
+
+        {% if plan.error_count > 0 %}
+        <label style="display:flex;align-items:center;gap:10px;margin-bottom:16px;cursor:pointer;">
+          <input
+            type="checkbox"
+            id="skip_error_rows_cb"
+            name="skip_error_rows"
+            value="true"
+            style="width:18px;height:18px;accent-color:var(--accent);"
+            onchange="document.getElementById('commit-import-btn').disabled = !this.checked;"
+          >
+          <span><strong>Skip rows with errors</strong> and commit only the {{ plan.to_create + plan.to_update }} valid row(s)</span>
+        </label>
+        {% endif %}
+
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+          <a href="/settings/import/{{ meta.token }}/map" class="btn">‹ Back to column mapping</a>
+          <div style="display:flex;align-items:center;gap:12px;">
+            <span style="font-size:13px;color:var(--text-secondary);">Commits in a single transaction · Undoable from Import History</span>
+            <button
+              type="submit"
+              id="commit-import-btn"
+              class="btn btn-primary"
+              {% if plan.error_count > 0 %}disabled{% endif %}
+            >Commit import ({{ plan.to_create }} new, {{ plan.to_update }} updated)</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </main>
+</div>
+{% endblock %}
+
+{% block footer_left %}<span>Import wizard · Validate &amp; commit</span>{% endblock %}

@@ -1,0 +1,81 @@
+{% extends "base.html" %}
+{% block title %}Recent — {{ institution_name or "Collections" }}{% endblock %}
+
+{% macro status_dot_class(st) -%}
+  {%- if st == 'On view' -%}dot-green
+  {%- elif st in ('In storage', 'On loan') -%}dot-blue
+  {%- elif st in ('Needs conservation', 'Fair') -%}dot-amber
+  {%- elif st in ('Deaccessioned', 'Poor', 'Overdue') -%}dot-red
+  {%- else -%}dot-neutral{%- endif -%}
+{%- endmacro %}
+
+{% macro render_recent_table(items, empty_text, time_label) %}
+  {% if items %}
+  <div class="spreadsheet-wrap" style="margin:0;">
+    <table class="spreadsheet-table">
+      <thead>
+        <tr>
+          <th style="width:52px;" aria-label="Thumbnail"></th>
+          <th>Accession #</th>
+          <th>Title</th>
+          <th>Maker / Culture</th>
+          <th>Location</th>
+          <th>Status</th>
+          <th>{{ time_label }}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for entry in items %}
+        {% set obj = entry.obj %}
+        <tr
+          class="obj-row"
+          tabindex="0"
+          onclick="if(!event.target.closest('a')) window.location.href='/objects/{{ obj.id }}';"
+          onkeydown="if(event.key==='Enter') window.location.href='/objects/{{ obj.id }}';"
+        >
+          <td>
+            {% if entry.thumb_path %}
+            <img src="/media/{{ entry.thumb_path }}" alt="" class="obj-thumb" loading="lazy">
+            {% else %}
+            <div class="obj-thumb" aria-hidden="true"></div>
+            {% endif %}
+          </td>
+          <td class="mono"><a href="/objects/{{ obj.id }}" style="color:inherit;text-decoration:none;">{{ obj.accession_number }}</a></td>
+          <td style="font-weight:600;">{{ obj.title }}</td>
+          <td>{{ obj.maker or "—" }}</td>
+          <td>{{ obj.current_location.name if obj.current_location else "—" }}</td>
+          <td><span class="status-dot {{ status_dot_class(obj.status) }}">{{ obj.status }}</span></td>
+          <td class="mono" style="font-size:12px;color:var(--text-secondary);">{{ entry.occurred_at.strftime('%Y-%m-%d %H:%M UTC') }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="card" style="padding:24px;color:var(--text-secondary);">
+    {{ empty_text }}
+  </div>
+  {% endif %}
+{% endmacro %}
+
+{% block content %}
+<main style="background:var(--surface);flex:1;padding:24px;">
+  <div style="max-width:1180px;margin:0 auto;display:flex;flex-direction:column;gap:28px;">
+    <div>
+      <h1 class="object-title" style="font-size:26px;margin-bottom:4px;">Recently edited</h1>
+      <p style="color:var(--text-secondary);margin:0 0 12px;font-size:13px;">Objects you created or updated most recently.</p>
+      {{ render_recent_table(recently_edited, "You haven’t created or edited any objects yet.", "Last edited") }}
+    </div>
+
+    <div>
+      <h1 class="object-title" style="font-size:26px;margin-bottom:4px;">Recently viewed</h1>
+      <p style="color:var(--text-secondary);margin:0 0 12px;font-size:13px;">Catalog records you opened recently.</p>
+      {{ render_recent_table(recently_viewed, "Objects you open will appear here for quick access.", "Last viewed") }}
+    </div>
+  </div>
+</main>
+{% endblock %}
+
+{% block footer_left %}
+<span>{{ recently_edited|length }} recently edited · {{ recently_viewed|length }} recently viewed</span>
+{% endblock %}

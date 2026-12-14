@@ -1,0 +1,210 @@
+{% extends "base.html" %}
+{% set hide_tabs = True %}
+{% block title %}General Settings — {{ institution_name or "Collections" }}{% endblock %}
+
+{% block content %}
+<div class="workspace-main">
+  {% include "settings/_sidebar.html" %}
+
+  <main class="content-area" style="padding:28px 40px;">
+    <div style="max-width:820px;display:flex;flex-direction:column;gap:24px;">
+      <div>
+        <h1 class="object-title" style="font-size:30px;margin-bottom:6px;">General</h1>
+        <p style="margin:0;color:var(--text-secondary);font-size:15px;">
+          Institution name and sharing with other computers on your local network.
+        </p>
+      </div>
+
+      {% if flash_message %}
+      <div class="alert alert-success" role="status" style="margin:0;">{{ flash_message }}</div>
+      {% endif %}
+      {% if error_message %}
+      <div class="alert alert-error" role="alert" style="margin:0;">{{ error_message }}</div>
+      {% endif %}
+
+      <form method="post" action="/settings/general" class="card" style="display:flex;flex-direction:column;gap:20px;">
+        {# 1. Institution Name at Top #}
+        <div class="form-group" style="margin-bottom:0;max-width:520px;">
+          <label for="gen_institution_name">Institution name *</label>
+          <input
+            type="text"
+            id="gen_institution_name"
+            name="institution_name"
+            class="form-control"
+            required
+            maxlength="200"
+            value="{{ institution_name }}"
+          >
+        </div>
+
+        <hr style="border:0;border-top:1px solid var(--border-subtle);margin:0;">
+
+        {# 2. Connect Other Computers & Network Settings together in the same card #}
+        <section aria-labelledby="connect-computers-heading" style="display:flex;flex-direction:column;gap:16px;">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:24px;flex-wrap:wrap;">
+            <div style="flex:1;min-width:260px;">
+              <div style="display:flex;align-items:center;gap:10px;margin-bottom:6px;flex-wrap:wrap;">
+                <h2 id="connect-computers-heading" class="detail-section-title" style="font-size:18px;margin:0;">Connect other computers</h2>
+                {% if net.lan_enabled %}
+                <span class="status-dot dot-green" style="font-size:13px;">Network sharing on</span>
+                {% else %}
+                <span class="status-dot dot-neutral" style="font-size:13px;">This computer only</span>
+                {% endif %}
+              </div>
+              <p style="color:var(--text-secondary);font-size:14px;margin:0;">
+                {% if net.lan_enabled %}
+                Open this address in a browser on any computer or tablet on the same local network:
+                {% else %}
+                Turn on <strong>Allow other computers on this network</strong> below to share this collection across your office Wi-Fi or wired network.
+                {% endif %}
+              </p>
+
+              {% if net.lan_enabled %}
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:12px;">
+                <input
+                  type="text"
+                  id="share-url-input"
+                  class="form-control mono"
+                  readonly
+                  value="{{ net.qr_target_url }}"
+                  aria-label="Collection network URL"
+                  style="max-width:340px;font-size:15px;background:var(--bg);"
+                >
+                <button type="button" class="btn" id="copy-share-url-btn" onclick="copyShareUrl()">Copy URL</button>
+              </div>
+              {% endif %}
+            </div>
+
+            {% if net.lan_enabled %}
+            <div style="display:flex;flex-direction:column;align-items:center;gap:6px;">
+              <div class="qr-box" aria-label="QR code for {{ net.qr_target_url }}">
+                {{ net.qr_svg|safe }}
+              </div>
+              <div class="mono" style="font-size:12px;color:var(--text-secondary);">{{ net.qr_target_url }}</div>
+            </div>
+            {% endif %}
+          </div>
+
+          <label class="checkbox-card" style="margin-bottom:0;">
+            <input type="checkbox" name="lan_enabled" value="true" {% if net.lan_enabled %}checked{% endif %}>
+            <div>
+              <div style="font-weight:600;">Allow other computers on this network</div>
+              <div class="form-help">
+                Lets colleagues on the same office Wi-Fi or wired network open this collection in their browser. Restart the app after changing this setting.
+              </div>
+            </div>
+          </label>
+
+          {# Advanced Network Settings (Port, Primary LAN IP, Allowed Hosts, HTTPS) #}
+          <details style="border:1px solid var(--border);border-radius:6px;padding:14px 16px;background:var(--bg);">
+            <summary style="cursor:pointer;font-weight:600;font-size:14px;color:var(--text);">
+              Advanced network settings (port, LAN IP, allowed hosts, HTTPS)
+            </summary>
+
+            <div style="display:flex;flex-direction:column;gap:16px;margin-top:16px;">
+              <div class="form-grid-2">
+                <div class="form-group" style="margin-bottom:0;">
+                  <label for="gen_port">Port number</label>
+                  <input
+                    type="number"
+                    id="gen_port"
+                    name="port"
+                    class="form-control mono"
+                    min="1"
+                    max="65535"
+                    value="{{ net.port }}"
+                  >
+                  <div class="form-help">Default is <span class="mono">8000</span>.</div>
+                </div>
+
+                <div class="form-group" style="margin-bottom:0;">
+                  <label for="gen_preferred_ip">Primary LAN IP address to display</label>
+                  {% if net.lan_ips|length > 1 %}
+                  <select id="gen_preferred_ip" name="preferred_lan_ip" class="form-control mono">
+                    {% for ip in net.lan_ips %}
+                    <option value="{{ ip }}" {% if ip == net.selected_lan_ip %}selected{% endif %}>{{ ip }}</option>
+                    {% endfor %}
+                  </select>
+                  {% elif net.lan_ips|length == 1 %}
+                  <input type="text" id="gen_preferred_ip" name="preferred_lan_ip" class="form-control mono" value="{{ net.lan_ips[0] }}" readonly>
+                  {% else %}
+                  <input type="text" id="gen_preferred_ip" name="preferred_lan_ip" class="form-control mono" value="{{ net.preferred_lan_ip }}" placeholder="No active LAN IPv4 detected">
+                  {% endif %}
+                  <div class="form-help">Local URL: <span class="mono">{{ net.local_url }}</span> · Hostname: <span class="mono">{{ net.hostname_url }}</span></div>
+                </div>
+              </div>
+
+              <div class="form-group" style="margin-bottom:0;">
+                <label for="gen_allowed_hosts">Allowed hosts / origins (optional)</label>
+                <input
+                  type="text"
+                  id="gen_allowed_hosts"
+                  name="allowed_hosts"
+                  class="form-control mono"
+                  value="{{ net.allowed_hosts }}"
+                  placeholder="Leave blank to allow any LAN address, or e.g. 192.168.1.50, museum-host.local"
+                  style="font-size:14px;"
+                >
+                <div class="form-help">Comma-separated hostnames or IPs (<span class="mono">127.0.0.1</span> and <span class="mono">localhost</span> are always allowed).</div>
+              </div>
+
+              <label class="checkbox-card" style="margin-bottom:0;background:var(--surface);">
+                <input type="checkbox" name="https_enabled" value="true" {% if net.https_enabled %}checked{% endif %}>
+                <div>
+                  <div style="font-weight:600;">Enable local HTTPS encryption (self-signed certificate)</div>
+                  <div class="form-help">
+                    Generates a local TLS certificate on demand. Browsers show a one-time self-signed warning on each device; verify the SHA-256 prefix below before proceeding.
+                  </div>
+                </div>
+              </label>
+
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;font-size:13px;color:var(--text-secondary);">
+                <div>
+                  {% if net.cert_info.exists %}
+                  <strong>Local TLS certificate ready:</strong> expires {{ net.cert_info.expires_label }}
+                  · SHA-256 <span class="mono">{{ net.cert_info.fingerprint_sha256 }}</span>
+                  {% else %}
+                  <strong>Local TLS certificate:</strong> not yet generated.
+                  {% endif %}
+                </div>
+                <button type="submit" formaction="/settings/https/regenerate" formmethod="post" class="btn btn-sm">
+                  {% if net.cert_info.exists %}Regenerate HTTPS certificate{% else %}Generate HTTPS certificate{% endif %}
+                </button>
+              </div>
+            </div>
+          </details>
+        </section>
+
+        <div style="display:flex;justify-content:flex-end;">
+          <button type="submit" class="btn btn-primary">Save settings</button>
+        </div>
+      </form>
+    </div>
+  </main>
+</div>
+
+<script>
+  function copyShareUrl() {
+    const inp = document.getElementById("share-url-input");
+    const btn = document.getElementById("copy-share-url-btn");
+    if (!inp) return;
+    inp.select();
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(inp.value).then(function () {
+        if (btn) {
+          btn.textContent = "Copied!";
+          setTimeout(function () { btn.textContent = "Copy URL"; }, 1800);
+        }
+      });
+    } else {
+      document.execCommand("copy");
+      if (btn) {
+        btn.textContent = "Copied!";
+        setTimeout(function () { btn.textContent = "Copy URL"; }, 1800);
+      }
+    }
+  }
+</script>
+{% endblock %}
+
+{% block footer_left %}<span>Settings · General &amp; network</span>{% endblock %}

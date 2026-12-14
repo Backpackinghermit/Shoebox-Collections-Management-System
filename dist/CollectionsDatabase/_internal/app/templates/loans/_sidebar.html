@@ -1,0 +1,205 @@
+<aside class="sidebar" aria-label="Loans navigation">
+  <button
+    type="button"
+    class="btn btn-primary btn-block"
+    style="margin-bottom:6px;"
+    onclick="openNewLoanDialog()"
+  >+ New loan</button>
+
+  <a
+    href="/loans"
+    class="sidebar-item {% if direction_filter is defined and direction_filter == '' and bucket == 'all' %}active{% endif %}"
+  >
+    <span>All loans</span>
+    <span class="sidebar-count">{{ counts.total }}</span>
+  </a>
+
+  <div class="sidebar-heading">Outgoing loans</div>
+  <a
+    href="/loans?direction=outgoing&amp;bucket=active"
+    class="sidebar-item {% if direction_filter is defined and direction_filter == 'outgoing' and bucket == 'active' %}active{% endif %}"
+  >
+    <span>Active loans</span>
+    <span class="sidebar-count">{{ counts.outgoing.active }}</span>
+  </a>
+  <a
+    href="/loans?direction=outgoing&amp;bucket=pending"
+    class="sidebar-item {% if direction_filter is defined and direction_filter == 'outgoing' and bucket == 'pending' %}active{% endif %}"
+  >
+    <span>Pending agreements</span>
+    <span class="sidebar-count">{{ counts.outgoing.pending }}</span>
+  </a>
+  <a
+    href="/loans?direction=outgoing&amp;bucket=overdue"
+    class="sidebar-item {% if direction_filter is defined and direction_filter == 'outgoing' and bucket == 'overdue' %}active{% endif %}"
+  >
+    <span>Overdue</span>
+    <span class="sidebar-count">{{ counts.outgoing.overdue }}</span>
+  </a>
+  <a
+    href="/loans?direction=outgoing&amp;bucket=returned"
+    class="sidebar-item {% if direction_filter is defined and direction_filter == 'outgoing' and bucket == 'returned' %}active{% endif %}"
+  >
+    <span>Returned</span>
+    <span class="sidebar-count">{{ counts.outgoing.returned }}</span>
+  </a>
+
+  <div class="sidebar-heading">Incoming loans</div>
+  <a
+    href="/loans?direction=incoming&amp;bucket=active"
+    class="sidebar-item {% if direction_filter is defined and direction_filter == 'incoming' and bucket == 'active' %}active{% endif %}"
+  >
+    <span>Active borrowed</span>
+    <span class="sidebar-count">{{ counts.incoming.active }}</span>
+  </a>
+  <a
+    href="/loans?direction=incoming&amp;bucket=pending"
+    class="sidebar-item {% if direction_filter is defined and direction_filter == 'incoming' and bucket == 'pending' %}active{% endif %}"
+  >
+    <span>Pending agreements</span>
+    <span class="sidebar-count">{{ counts.incoming.pending }}</span>
+  </a>
+  <a
+    href="/loans?direction=incoming&amp;bucket=overdue"
+    class="sidebar-item {% if direction_filter is defined and direction_filter == 'incoming' and bucket == 'overdue' %}active{% endif %}"
+  >
+    <span>Overdue</span>
+    <span class="sidebar-count">{{ counts.incoming.overdue }}</span>
+  </a>
+  <a
+    href="/loans?direction=incoming&amp;bucket=returned"
+    class="sidebar-item {% if direction_filter is defined and direction_filter == 'incoming' and bucket == 'returned' %}active{% endif %}"
+  >
+    <span>Returned</span>
+    <span class="sidebar-count">{{ counts.incoming.returned }}</span>
+  </a>
+</aside>
+
+{# New Loan Dialog (shared across Loans index & detail) #}
+<dialog id="new-loan-dialog" class="modal-dialog" aria-labelledby="new-loan-title">
+  <form method="post" action="/loans/new">
+    <input type="hidden" name="selected_ids" id="new-loan-selected-ids" value="">
+    <input type="hidden" name="search_q" id="new-loan-search-q" value="">
+    <input type="hidden" name="search_scope" id="new-loan-search-scope" value="all">
+    <div class="modal-header">
+      <h2 id="new-loan-title">New loan</h2>
+      <button type="button" class="btn btn-sm" onclick="document.getElementById('new-loan-dialog').close()">Close</button>
+    </div>
+    <div class="modal-body">
+      <div class="form-grid-2">
+        <div class="form-group">
+          <label for="new_loan_direction">Direction *</label>
+          <select id="new_loan_direction" name="direction" class="form-control">
+            <option value="outgoing" {% if direction_filter is defined and direction_filter != 'incoming' %}selected{% endif %}>Outgoing (lent to another institution)</option>
+            <option value="incoming" {% if direction_filter is defined and direction_filter == 'incoming' %}selected{% endif %}>Incoming (borrowed by us)</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label for="new_loan_number">Loan # (optional)</label>
+          <input id="new_loan_number" type="text" name="loan_number" class="form-control mono" maxlength="80" placeholder="{{ suggested_loan_number if suggested_loan_number is defined else 'Auto-assigned' }}">
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label for="new_loan_party">Borrower or lender *</label>
+        <input id="new_loan_party" type="text" name="counterparty_name" class="form-control" required maxlength="200" placeholder="e.g. County Historical Museum">
+      </div>
+
+      <div class="form-grid-2">
+        <div class="form-group">
+          <label for="new_loan_start">Out / Start date</label>
+          <input id="new_loan_start" type="date" name="start_date" class="form-control">
+        </div>
+        <div class="form-group">
+          <label for="new_loan_end">Due back date</label>
+          <input id="new_loan_end" type="date" name="end_date" class="form-control">
+        </div>
+      </div>
+
+      <div class="form-grid-2">
+        <div class="form-group">
+          <label for="new_loan_status">Status</label>
+          <select id="new_loan_status" name="status" class="form-control">
+            <option value="requested">Awaiting signature (Requested)</option>
+            <option value="approved">Agreement signed (Approved)</option>
+            <option value="active">Active / Out</option>
+            <option value="returned">Returned</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label for="new_loan_next">Next step</label>
+          <input id="new_loan_next" type="text" name="next_step" class="form-control" maxlength="255" placeholder="e.g. Condition report needed">
+        </div>
+      </div>
+
+      <fieldset style="border:0;padding:0;margin:0 0 16px;display:flex;flex-direction:column;gap:8px;">
+        <legend style="font-weight:500;padding:0;margin-bottom:6px;">Start with objects</legend>
+        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+          <input type="radio" name="start_with" value="empty" checked>
+          <span>Add objects after creating</span>
+        </label>
+        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+          <input type="radio" name="start_with" value="selected" id="new-loan-radio-selected" disabled>
+          <span id="new-loan-label-selected">Selected objects in All Objects (none selected)</span>
+        </label>
+        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+          <input type="radio" name="start_with" value="search" id="new-loan-radio-search" disabled>
+          <span id="new-loan-label-search">Current search results (no active search)</span>
+        </label>
+      </fieldset>
+
+      <div class="form-group">
+        <label for="new_loan_contact">Contact details (optional)</label>
+        <textarea id="new_loan_contact" name="contact_details" class="form-control" rows="2" placeholder="Registrar name, email, phone, shipping address…"></textarea>
+      </div>
+
+      <div class="form-group" style="margin-bottom:0;">
+        <label for="new_loan_notes">Notes (optional)</label>
+        <textarea id="new_loan_notes" name="notes" class="form-control" rows="2"></textarea>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button type="button" class="btn" onclick="document.getElementById('new-loan-dialog').close()">Cancel</button>
+      <button type="submit" class="btn btn-primary">Create loan</button>
+    </div>
+  </form>
+</dialog>
+
+<script>
+  function openNewLoanDialog() {
+    try {
+      const selIds = sessionStorage.getItem("collections_selected_ids") || "";
+      const selCnt = parseInt(sessionStorage.getItem("collections_selected_count") || "0", 10);
+      const lastQ = sessionStorage.getItem("collections_last_q") || "";
+      const lastScope = sessionStorage.getItem("collections_last_scope") || "all";
+      const lastCnt = sessionStorage.getItem("collections_last_count") || "0";
+
+      const selInput = document.getElementById("new-loan-selected-ids");
+      const selRadio = document.getElementById("new-loan-radio-selected");
+      const selLabel = document.getElementById("new-loan-label-selected");
+      if (selInput) selInput.value = selIds;
+      if (selRadio && selLabel) {
+        selRadio.disabled = selCnt <= 0;
+        selLabel.textContent = selCnt > 0
+          ? "The " + selCnt + " objects selected in All Objects"
+          : "Selected objects in All Objects (none selected)";
+      }
+
+      const qInput = document.getElementById("new-loan-search-q");
+      const scInput = document.getElementById("new-loan-search-scope");
+      const qRadio = document.getElementById("new-loan-radio-search");
+      const qLabel = document.getElementById("new-loan-label-search");
+      if (qInput) qInput.value = lastQ;
+      if (scInput) scInput.value = lastScope;
+      if (qRadio && qLabel) {
+        qRadio.disabled = !lastQ;
+        qLabel.textContent = lastQ
+          ? "The " + lastCnt + " current search results for “" + lastQ + "”"
+          : "Current search results (no active search)";
+      }
+    } catch (e) {}
+
+    const dlg = document.getElementById("new-loan-dialog");
+    if (dlg) dlg.showModal();
+  }
+</script>
