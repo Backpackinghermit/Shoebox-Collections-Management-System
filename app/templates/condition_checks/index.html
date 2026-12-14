@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% block title %}Condition Checks — {{ institution_name or "Collections" }}{% endblock %}
+
+{% block content %}
+<div class="object-topbar">
+  <a href="/">All Objects</a>
+  <span style="color:var(--text-secondary);">/</span>
+  <span>Upcoming Condition Checks</span>
+  <div class="header-spacer"></div>
+  <a href="/condition-checks/export.ics" class="btn btn-primary">Download .ics calendar</a>
+</div>
+
+<main class="content-area" style="padding:24px 36px;">
+  <div style="max-width:960px;margin:0 auto;display:flex;flex-direction:column;gap:18px;">
+    <div>
+      <h1 class="object-title" style="font-size:28px;margin-bottom:4px;">Upcoming &amp; overdue condition checks</h1>
+      <p style="margin:0;color:var(--text-secondary);font-size:14px;">
+        <strong>{{ overdue_count }}</strong> overdue · <strong>{{ due_soon_count }}</strong> due within 30 days.
+        Log a new condition report from any object's <strong>Condition</strong> tab to schedule or complete a check.
+      </p>
+    </div>
+
+    {% if checks %}
+    <div style="border:1px solid var(--border);border-radius:6px;overflow-x:auto;background:var(--surface);">
+      <table class="spreadsheet-table" style="min-width:640px;">
+        <thead>
+          <tr>
+            <th>Due date</th>
+            <th>Accession #</th>
+            <th>Object</th>
+            <th>Last condition</th>
+            <th>Priority</th>
+            <th>Last examiner</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for rep in checks %}
+          {% set is_overdue = rep.next_check_date < today %}
+          <tr>
+            <td class="mono" style="font-weight:600;color:{{ 'var(--chip-red)' if is_overdue else 'var(--text)' }};">
+              {{ rep.next_check_date.isoformat() }}
+              {% if is_overdue %}<span class="chip" style="color:var(--chip-red);font-size:11px;margin-left:4px;">Overdue</span>{% endif %}
+            </td>
+            <td class="mono"><a href="/objects/{{ rep.obj.id }}?tab=condition">{{ rep.obj.accession_number }}</a></td>
+            <td><a href="/objects/{{ rep.obj.id }}?tab=condition">{{ rep.obj.title }}</a></td>
+            <td>{{ rep.overall_condition }}</td>
+            <td>{{ rep.priority }}</td>
+            <td>{{ rep.examiner or "—" }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <div class="card" style="padding:24px;">
+      <p style="margin:0;color:var(--text-secondary);">No upcoming condition checks scheduled yet.</p>
+    </div>
+    {% endif %}
+  </div>
+</main>
+{% endblock %}

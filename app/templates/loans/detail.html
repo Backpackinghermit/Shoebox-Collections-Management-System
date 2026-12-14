@@ -1,0 +1,321 @@
+{% extends "base.html" %}
+{% block title %}Loan {{ loan.loan_number }} — {{ institution_name or "Collections" }}{% endblock %}
+
+{% block content %}
+<div class="workspace-main">
+  {% include "loans/_sidebar.html" %}
+
+  <main class="content-area">
+    <div class="object-topbar" style="border-bottom:1px solid var(--border-subtle);">
+      <a href="/loans">Loans</a>
+      <span style="color:var(--text-secondary);">/</span>
+      <span class="mono">{{ loan.loan_number }}</span>
+      <span class="chip active" style="font-size:12px;margin-left:4px;">{{ 'Outgoing loan' if loan.direction == 'outgoing' else 'Incoming loan' }}</span>
+      <div class="header-spacer"></div>
+
+      <a href="/loans/{{ loan.id }}/agreement" class="btn">Print loan agreement</a>
+      <button type="button" class="btn" onclick="document.getElementById('add-loan-objects-dialog').showModal()">+ Add objects</button>
+      {% if edit_mode %}
+      <a href="/loans/{{ loan.id }}" class="btn">Cancel</a>
+      <button type="submit" form="loan-edit-form" class="btn btn-primary">Save loan</button>
+      {% else %}
+      <a href="/loans/{{ loan.id }}?edit=1" class="btn btn-primary">Edit loan</a>
+      {% endif %}
+    </div>
+
+    {% if flash_message %}
+    <div style="padding:14px 24px 0;">
+      <div class="alert alert-success" role="status" style="margin:0;">{{ flash_message }}</div>
+    </div>
+    {% endif %}
+
+    {% if conflict_error %}
+    <div style="padding:14px 24px 0;">
+      <div class="alert alert-warning" role="alert" style="margin:0;">
+        <div style="font-weight:600;margin-bottom:4px;">Concurrent edit conflict — overwrite prevented</div>
+        <div>{{ conflict_error }}</div>
+        <div style="font-size:13px;margin-top:6px;">
+          Your unsaved draft is preserved below over version {{ loan.version }}. Review and click <strong>Save loan</strong> to apply, or <a href="/loans/{{ loan.id }}">cancel</a>.
+        </div>
+      </div>
+    </div>
+    {% endif %}
+
+    {% if error_message %}
+    <div style="padding:14px 24px 0;">
+      <div class="alert alert-error" role="alert" style="margin:0;">{{ error_message }}</div>
+    </div>
+    {% endif %}
+
+    <div style="padding:20px 24px;display:flex;flex-direction:column;gap:24px;">
+      {% if edit_mode %}
+      {% set d = draft_data if draft_data is not none else {} %}
+      {% set use_draft = draft_data is not none %}
+      <form id="loan-edit-form" method="post" action="/loans/{{ loan.id }}/edit" class="card">
+        <input type="hidden" name="version" value="{{ loan.version }}">
+
+        <div class="form-grid-2">
+          <div class="form-group">
+            <label for="edit_loan_number">Loan # *</label>
+            <input id="edit_loan_number" type="text" name="loan_number" class="form-control mono" required maxlength="80" value="{{ d.get('loan_number', '') if use_draft else loan.loan_number }}">
+          </div>
+          <div class="form-group">
+            <label for="edit_loan_dir">Direction</label>
+            {% set dir_val = d.get('direction', loan.direction) if use_draft else loan.direction %}
+            <select id="edit_loan_dir" name="direction" class="form-control">
+              <option value="outgoing" {% if dir_val == 'outgoing' %}selected{% endif %}>Outgoing (lent to borrower)</option>
+              <option value="incoming" {% if dir_val == 'incoming' %}selected{% endif %}>Incoming (borrowed from lender)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="form-grid-2">
+          <div class="form-group">
+            <label for="edit_loan_party">Borrower / Lender *</label>
+            <input id="edit_loan_party" type="text" name="counterparty_name" class="form-control" required maxlength="200" value="{{ d.get('counterparty_name', '') if use_draft else loan.counterparty_name }}">
+          </div>
+          <div class="form-group">
+            <label for="edit_loan_status">Status</label>
+            {% set st_val = d.get('status', loan.status) if use_draft else loan.status %}
+            <select id="edit_loan_status" name="status" class="form-control">
+              <option value="requested" {% if st_val == 'requested' %}selected{% endif %}>Awaiting signature (Requested)</option>
+              <option value="approved" {% if st_val == 'approved' %}selected{% endif %}>Agreement signed (Approved)</option>
+              <option value="active" {% if st_val == 'active' %}selected{% endif %}>Active / Out</option>
+              <option value="overdue" {% if st_val == 'overdue' %}selected{% endif %}>Overdue</option>
+              <option value="returned" {% if st_val == 'returned' %}selected{% endif %}>Returned</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="form-grid-2">
+          <div class="form-group">
+            <label for="edit_loan_start">Out / Start date</label>
+            <input id="edit_loan_start" type="date" name="start_date" class="form-control" value="{{ d.get('start_date', '') if use_draft else (loan.start_date.isoformat() if loan.start_date else '') }}">
+          </div>
+          <div class="form-group">
+            <label for="edit_loan_end">Due back date</label>
+            <input id="edit_loan_end" type="date" name="end_date" class="form-control" value="{{ d.get('end_date', '') if use_draft else (loan.end_date.isoformat() if loan.end_date else '') }}">
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="edit_loan_next">Next step</label>
+          <input id="edit_loan_next" type="text" name="next_step" class="form-control" maxlength="255" value="{{ d.get('next_step', '') if use_draft else (loan.next_step or '') }}">
+        </div>
+
+        <div class="form-group">
+          <label for="edit_loan_contact">Contact details</label>
+          <textarea id="edit_loan_contact" name="contact_details" class="form-control" rows="2">{{ d.get('contact_details', '') if use_draft else (loan.contact_details or '') }}</textarea>
+        </div>
+
+        <div class="form-group">
+          <label for="edit_loan_notes">Notes</label>
+          <textarea id="edit_loan_notes" name="notes" class="form-control" rows="2">{{ d.get('notes', '') if use_draft else (loan.notes or '') }}</textarea>
+        </div>
+
+        <div style="display:flex;justify-content:space-between;align-items:center;border-top:1px solid var(--border);padding-top:16px;">
+          <button type="submit" form="delete-loan-form" class="btn btn-danger">Delete loan</button>
+          <div style="display:flex;gap:10px;">
+            <a href="/loans/{{ loan.id }}" class="btn">Cancel</a>
+            <button type="submit" class="btn btn-primary">Save loan</button>
+          </div>
+        </div>
+      </form>
+      <form id="delete-loan-form" method="post" action="/loans/{{ loan.id }}/delete" onsubmit="return confirm('Delete loan {{ loan.loan_number }}? Catalog objects will NOT be deleted.');" style="margin:0;"></form>
+
+      {% else %}
+      <div>
+        <h1 class="object-title" style="font-size:28px;margin-bottom:6px;">{{ loan.counterparty_name }}</h1>
+        <div style="display:flex;align-items:center;gap:18px;flex-wrap:wrap;">
+          <span class="status-dot {{ status_dot }}">{{ status_label }}</span>
+          {% if loan.next_step %}
+          <span style="color:var(--text-secondary);">Next step: <strong>{{ loan.next_step }}</strong></span>
+          {% endif %}
+        </div>
+      </div>
+
+      <dl class="kv-list" style="max-width:760px;">
+        <dt>Loan #</dt>
+        <dd class="mono">{{ loan.loan_number }}</dd>
+
+        <dt>Direction</dt>
+        <dd>{{ 'Outgoing loan (lent by us)' if loan.direction == 'outgoing' else 'Incoming loan (borrowed by us)' }}</dd>
+
+        <dt>{{ 'Borrower' if loan.direction == 'outgoing' else 'Lender' }}</dt>
+        <dd>{{ loan.counterparty_name }}</dd>
+
+        <dt>Contact details</dt>
+        <dd style="white-space:pre-line;">{{ loan.contact_details or "—" }}</dd>
+
+        <dt>Loan period</dt>
+        <dd>
+          {{ loan.start_date.strftime('%b %-d, %Y') if loan.start_date else "TBD" }}
+          &nbsp;→&nbsp;
+          {{ loan.end_date.strftime('%b %-d, %Y') if loan.end_date else "TBD" }}
+        </dd>
+
+        <dt>Notes</dt>
+        <dd style="white-space:pre-line;">{{ loan.notes or "—" }}</dd>
+      </dl>
+      {% endif %}
+
+      {# Objects Involved Section #}
+      <div class="detail-section">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;">
+          <h2 class="detail-section-title" style="margin:0;">Objects on this loan ({{ object_entries|length }})</h2>
+          <button type="button" class="btn btn-sm" onclick="document.getElementById('add-loan-objects-dialog').showModal()">+ Add objects</button>
+        </div>
+
+        {% if object_entries %}
+        <div class="spreadsheet-wrap" style="margin:0;">
+          <table class="spreadsheet-table">
+            <thead>
+              <tr>
+                <th style="width:52px;"></th>
+                <th>Accession #</th>
+                <th>Title</th>
+                <th>Current Location</th>
+                <th>Condition</th>
+                <th>Loan notes</th>
+                <th style="width:90px;"></th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for entry in object_entries %}
+              {% set lo = entry.loan_object %}
+              {% set obj = entry.obj %}
+              {% set note_form_id = 'lo-note-' ~ lo.id %}
+              <tr>
+                <td>
+                  {% if entry.thumb_path %}
+                  <img src="/media/{{ entry.thumb_path }}" alt="" class="obj-thumb">
+                  {% else %}
+                  <div class="obj-thumb" aria-hidden="true"></div>
+                  {% endif %}
+                </td>
+                <td class="mono"><a href="/objects/{{ obj.id }}">{{ obj.accession_number }}</a></td>
+                <td style="font-weight:600;"><a href="/objects/{{ obj.id }}" style="color:inherit;">{{ obj.title }}</a></td>
+                <td>{{ obj.current_location.name if obj.current_location else "—" }}</td>
+                <td>{{ obj.condition or "—" }}</td>
+                <td>
+                  <input
+                    type="text"
+                    name="notes"
+                    form="{{ note_form_id }}"
+                    value="{{ lo.notes or '' }}"
+                    placeholder="Add loan note…"
+                    aria-label="Loan note for {{ obj.title }}"
+                    style="border:0;border-bottom:1px solid var(--border);padding:4px 6px;width:100%;background:transparent;"
+                  >
+                </td>
+                <td style="white-space:nowrap;text-align:right;">
+                  <form id="{{ note_form_id }}" method="post" action="/loans/{{ loan.id }}/objects/{{ lo.id }}/notes" style="display:inline;margin:0;">
+                    <button type="submit" class="btn btn-sm">Save</button>
+                  </form>
+                  <form method="post" action="/loans/{{ loan.id }}/objects/{{ lo.id }}/remove" style="display:inline;margin:0;">
+                    <button type="submit" class="th-filter-btn" style="color:var(--chip-red);font-size:15px;" title="Remove object from loan" aria-label="Remove {{ obj.title }} from loan">×</button>
+                  </form>
+                </td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% else %}
+        <p style="color:var(--text-secondary);margin:0;">No objects attached to this loan yet.</p>
+        {% endif %}
+      </div>
+
+      {# Attached Loan Documents Section (disk storage, zero DB blobs) #}
+      <div class="detail-section">
+        <h2 class="detail-section-title">Attached loan documents ({{ documents|length }})</h2>
+
+        <form method="post" action="/loans/{{ loan.id }}/documents" enctype="multipart/form-data" class="card" style="padding:14px;margin-bottom:14px;">
+          <div style="display:flex;align-items:flex-end;gap:12px;flex-wrap:wrap;">
+            <div class="form-group" style="flex:1;margin-bottom:0;min-width:200px;">
+              <label for="loan_doc_title">Document title</label>
+              <input id="loan_doc_title" type="text" name="title" class="form-control" maxlength="255" placeholder="e.g. Signed Loan Agreement, Facility Report">
+            </div>
+            <div class="form-group" style="flex:1;margin-bottom:0;min-width:220px;">
+              <label for="loan_doc_file">File *</label>
+              <input id="loan_doc_file" type="file" name="file" required class="form-control">
+            </div>
+            <button type="submit" class="btn btn-primary">Attach document</button>
+          </div>
+        </form>
+
+        {% if documents %}
+        <div class="spreadsheet-wrap" style="margin:0;">
+          <table class="spreadsheet-table" style="min-width:500px;">
+            <thead>
+              <tr>
+                <th>Title</th>
+                <th>Filename</th>
+                <th>Size</th>
+                <th>Uploaded</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for doc in documents %}
+              <tr>
+                <td style="font-weight:500;"><a href="/media/{{ doc.file_path }}" target="_blank" rel="noopener">{{ doc.title }}</a></td>
+                <td class="mono" style="font-size:12px;">{{ doc.original_filename }}</td>
+                <td>{{ (doc.file_size / 1024)|round(1) }} KB</td>
+                <td style="font-size:12px;color:var(--text-secondary);">{{ doc.uploaded_at.strftime('%Y-%m-%d') }}</td>
+                <td style="text-align:right;">
+                  <form method="post" action="/loans/{{ loan.id }}/documents/{{ doc.id }}/delete" style="margin:0;" onsubmit="return confirm('Remove document {{ doc.title }}?');">
+                    <button type="submit" class="btn btn-sm" style="color:var(--chip-red);">Remove</button>
+                  </form>
+                </td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% endif %}
+      </div>
+    </div>
+
+    {# Add Objects to Loan Modal #}
+    <dialog id="add-loan-objects-dialog" class="modal-dialog" style="max-width:580px;" aria-labelledby="add-loan-obj-title">
+      <form method="post" action="/loans/{{ loan.id }}/objects/add">
+        <div class="modal-header">
+          <h2 id="add-loan-obj-title">Add objects to {{ loan.loan_number }}</h2>
+          <button type="button" class="btn btn-sm" onclick="document.getElementById('add-loan-objects-dialog').close()">Close</button>
+        </div>
+        <div class="modal-body">
+          <div class="form-group">
+            <label for="loan-picker-search">Search catalog by title, accession #, or maker</label>
+            <input
+              id="loan-picker-search"
+              type="search"
+              class="form-control"
+              placeholder="Type to filter objects…"
+              hx-get="/loans/picker?loan_id={{ loan.id }}"
+              hx-trigger="input changed delay:200ms, search"
+              hx-target="#loan-picker-results"
+              name="q"
+            >
+          </div>
+          <div id="loan-picker-results" class="form-group">
+            {% include "exhibitions/_picker_results.html" %}
+          </div>
+          <div class="form-group" style="margin-bottom:0;">
+            <label for="loan-acc-paste">Or enter accession numbers (comma-separated)</label>
+            <input id="loan-acc-paste" type="text" name="accession_numbers" class="form-control mono" placeholder="e.g. 1987.014.003, 1992.022.001">
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn" onclick="document.getElementById('add-loan-objects-dialog').close()">Cancel</button>
+          <button type="submit" class="btn btn-primary">Add selected objects</button>
+        </div>
+      </form>
+    </dialog>
+  </main>
+</div>
+{% endblock %}
+
+{% block footer_left %}
+<span>Loan {{ loan.loan_number }} · Version {{ loan.version }} · {{ object_entries|length }} objects</span>
+{% endblock %}

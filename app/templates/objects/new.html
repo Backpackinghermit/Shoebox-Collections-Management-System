@@ -1,0 +1,180 @@
+{% extends "base.html" %}
+{% block title %}Add Object — {{ institution_name or "Collections" }}{% endblock %}
+
+{% block content %}
+<main style="background:var(--surface);flex:1;padding:20px 24px 40px;">
+  <div style="max-width:860px;margin:0 auto;">
+    <div style="display:flex;align-items:center;gap:10px;margin-bottom:16px;">
+      <a href="/">All Objects</a>
+      <span style="color:var(--text-secondary);">/</span>
+      <span>Add object</span>
+    </div>
+
+    <h1 class="object-title" style="margin-bottom:20px;">Add new object</h1>
+
+    {% if form_error %}
+    <div class="alert alert-error" role="alert">{{ form_error }}</div>
+    {% endif %}
+
+    <form method="post" action="/objects/new" enctype="multipart/form-data" class="card">
+      <div class="form-grid-2">
+        <div class="form-group">
+          <label for="accession_number">Accession / Object # *</label>
+          <input id="accession_number" type="text" name="accession_number" class="form-control mono" required maxlength="100" value="{{ form_data.get('accession_number') or '' }}" placeholder="e.g. 2026.004.001">
+        </div>
+        <div class="form-group">
+          <label for="accession_date">Accession date</label>
+          <input id="accession_date" type="date" name="accession_date" class="form-control" value="{{ form_data.get('accession_date') or '' }}">
+        </div>
+      </div>
+
+      <div class="form-grid-2">
+        <div class="form-group">
+          <label for="status">Status</label>
+          <select id="status" name="status" class="form-control">
+            {% set cur_st = form_data.get('status') or 'In storage' %}
+            {% for st in status_options %}
+            <option value="{{ st }}" {% if cur_st == st %}selected{% endif %}>{{ st }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="form-group">
+          <label for="condition">Condition</label>
+          <select id="condition" name="condition" class="form-control">
+            <option value="">— Not recorded —</option>
+            {% set cur_cond = form_data.get('condition') or '' %}
+            {% for cond in condition_options %}
+            <option value="{{ cond }}" {% if cur_cond == cond %}selected{% endif %}>{{ cond }}</option>
+            {% endfor %}
+          </select>
+        </div>
+      </div>
+
+      <div class="form-grid-2">
+        <div class="form-group">
+          <label for="title">Title *</label>
+          <input id="title" type="text" name="title" class="form-control" required maxlength="255" value="{{ form_data.get('title') or '' }}" placeholder="e.g. Wedding Ring Quilt">
+        </div>
+        <div class="form-group">
+          <label for="object_type">Object type</label>
+          <input id="object_type" type="text" name="object_type" class="form-control" maxlength="120" value="{{ form_data.get('object_type') or '' }}" placeholder="e.g. Quilt, Ceramic, Document">
+        </div>
+      </div>
+
+      <div class="form-grid-2">
+        <div class="form-group">
+          <label for="maker">Maker / culture</label>
+          <input id="maker" type="text" name="maker" class="form-control" maxlength="255" value="{{ form_data.get('maker') or '' }}" placeholder="e.g. Unknown, American">
+        </div>
+        <div class="form-group">
+          <label for="date_display">Time Period/Circa</label>
+          <input id="date_display" type="text" name="date_display" class="form-control" maxlength="120" value="{{ form_data.get('date_display') or '' }}" placeholder="e.g. ca. 1890 or 1845–1850">
+          <div class="form-help">Years are extracted automatically for sorting.</div>
+        </div>
+      </div>
+
+      <div class="form-grid-2">
+        <div class="form-group">
+          <label for="medium">Materials / medium</label>
+          <input id="medium" type="text" name="medium" class="form-control" maxlength="500" value="{{ form_data.get('medium') or '' }}" placeholder="e.g. Cotton, indigo dye">
+        </div>
+        <div class="form-group">
+          <label for="dimensions">Dimensions</label>
+          <input id="dimensions" type="text" name="dimensions" class="form-control" maxlength="255" value="{{ form_data.get('dimensions') or '' }}" placeholder="e.g. 84 × 76 in.">
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label for="current_location_id">Current location</label>
+        <select id="current_location_id" name="current_location_id" class="form-control">
+          <option value="">— Unassigned —</option>
+          {% set cur_loc = (form_data.get('current_location_id') or '')|string %}
+          {% for loc in locations %}
+          <option value="{{ loc.id }}" {% if cur_loc == (loc.id|string) %}selected{% endif %}>{{ loc.tree_label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div class="form-group">
+        <label for="description">Description</label>
+        <textarea id="description" name="description" class="form-control" rows="3" placeholder="Brief summary of the object…">{{ form_data.get('description') or '' }}</textarea>
+      </div>
+
+      <div class="form-group">
+        <label for="condition_notes">Condition notes</label>
+        <textarea id="condition_notes" name="condition_notes" class="form-control" rows="2">{{ form_data.get('condition_notes') or '' }}</textarea>
+      </div>
+
+      <div class="form-grid-2">
+        <div class="form-group">
+          <label for="credit_line">Credit line</label>
+          <input id="credit_line" type="text" name="credit_line" class="form-control" maxlength="255" value="{{ form_data.get('credit_line') or '' }}" placeholder="e.g. Gift of the Estate of…">
+        </div>
+        <div class="form-group">
+          <label for="keywords">Keywords (comma-separated)</label>
+          <input id="keywords" type="text" name="keywords" class="form-control" maxlength="500" value="{{ form_data.get('keywords') or '' }}" placeholder="e.g. textile, bedding, pieced">
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label for="provenance">Provenance</label>
+        <textarea id="provenance" name="provenance" class="form-control" rows="2">{{ form_data.get('provenance') or '' }}</textarea>
+      </div>
+
+      <div class="form-group">
+        <label for="notes">Notes</label>
+        <textarea id="notes" name="notes" class="form-control" rows="2">{{ form_data.get('notes') or '' }}</textarea>
+      </div>
+
+      {% if custom_defs %}
+      <div class="detail-section" style="margin-top:20px;margin-bottom:16px;">
+        <h2 class="detail-section-title">Custom fields</h2>
+        <div class="form-grid-2">
+          {% for defn in custom_defs %}
+          {% set cf_val = custom_values.get(defn.id, '') %}
+          <div class="form-group">
+            <label for="cf_{{ defn.id }}">{{ defn.label }}</label>
+            {% if defn.field_type == 'choice' %}
+            <select id="cf_{{ defn.id }}" name="cf_{{ defn.id }}" class="form-control">
+              <option value="">— Select —</option>
+              {% for ch in custom_choices.get(defn.id, []) %}
+              <option value="{{ ch }}" {% if cf_val == ch %}selected{% endif %}>{{ ch }}</option>
+              {% endfor %}
+            </select>
+            {% elif defn.field_type == 'number' %}
+            <input id="cf_{{ defn.id }}" type="number" step="any" name="cf_{{ defn.id }}" class="form-control" value="{{ cf_val }}">
+            {% elif defn.field_type == 'date' %}
+            <input id="cf_{{ defn.id }}" type="date" name="cf_{{ defn.id }}" class="form-control" value="{{ cf_val }}">
+            {% else %}
+            <input id="cf_{{ defn.id }}" type="text" name="cf_{{ defn.id }}" class="form-control" maxlength="1000" value="{{ cf_val }}">
+            {% endif %}
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+      {% endif %}
+
+      <div class="detail-section" style="margin-top:20px;margin-bottom:20px;">
+        <h2 class="detail-section-title">Primary image (optional)</h2>
+        <div class="form-grid-2">
+          <div class="form-group" style="margin-bottom:0;">
+            <label for="primary_image">Image file (PNG, JPG, WEBP)</label>
+            <input id="primary_image" type="file" name="primary_image" accept="image/*" class="form-control">
+          </div>
+          <div class="form-group" style="margin-bottom:0;">
+            <label for="image_caption">Image caption</label>
+            <input id="image_caption" type="text" name="image_caption" class="form-control" maxlength="500" placeholder="e.g. Overall front view">
+          </div>
+        </div>
+      </div>
+
+      <div style="display:flex;justify-content:flex-end;gap:10px;border-top:1px solid var(--border);padding-top:16px;">
+        <a href="/" class="btn">Cancel</a>
+        <button type="submit" class="btn btn-primary">Create object</button>
+      </div>
+    </form>
+  </div>
+</main>
+{% endblock %}
+
+{% block footer_left %}<span>New catalog record</span>{% endblock %}

@@ -1,0 +1,358 @@
+"""Disk-backed image, thumbnail, and document storage service (zero DB blobs)."""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import mimetypes
+import re
+import uuid
+from pathlib import Path
+
+from PIL import Image, ImageOps, UnidentifiedImageError
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.config import AppConfig
+from app.models import CollectionObject, ObjectDocument, ObjectImage, User
+from app.services.audit_service import log_audit_event
+
+MAX_IMAGE_BYTES = 25 * 1024 * 1024  # 25 MB
+MAX_DOC_BYTES = 50 * 1024 * 1024  # 50 MB
+THUMB_SIZE = (240, 240)
+
+_SAFE_FILENAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
+
+
+def _sanitize_filename(filename: str, fallback: str = "file") -> str:
+    base = Path(filename or fallback).name
+    cleaned = _SAFE_FILENAME_RE.sub("_", base).strip("._")
+    return cleaned[:120] or fallback
+
+
+def add_object_image(
+    db: Session,
+    config: AppConfig,
+    *,
+    obj: CollectionObject,
+    filename: str,
+    content_type: str | None,
+    data_bytes: bytes,
+    caption: str | None = None,
+    make_primary: bool = False,
+    user: User | None = None,
+) -> ObjectImage:
+    """Validate an uploaded image, save it and a 240x240 thumbnail on disk, and store metadata."""
+    if not data_bytes:
+        raise ValueError("Uploaded image file is empty.")
+    if len(data_bytes) > MAX_IMAGE_BYTES:
+        raise ValueError("Image exceeds the 25 MB upload limit.")
+
+    try:
+        with Image.open(io.BytesIO(data_bytes)) as raw_img:
+            raw_img.verify()
+        with Image.open(io.BytesIO(data_bytes)) as opened:
+            transposed = ImageOps.exif_transpose(opened)
+            width, height = transposed.size
+            img_format = (opened.format or "PNG").upper()
+            thumb = transposed.copy()
+            if thumb.mode not in ("RGB", "RGBA"):
+                thumb = thumb.convert("RGB")
+            thumb.thumbnail(THUMB_SIZE)
+            thumb_buf = io.BytesIO()
+            thumb.save(thumb_buf, format="PNG")
+            thumb_bytes = thumb_buf.getvalue()
+    except (UnidentifiedImageError, OSError, ValueError) as exc:
+        raise ValueError("Uploaded file is not a valid image.") from exc
+
+    safe_orig = _sanitize_filename(filename, fallback="image.png")
+    ext = Path(safe_orig).suffix.lower() or f".{img_format.lower()}"
+    unique_id = uuid.uuid4().hex[:12]
+
+    img_rel = f"images/{obj.id}_{unique_id}{ext}"
+    thumb_rel = f"thumbs/{obj.id}_{unique_id}_thumb.png"
+    img_abs = config.media_dir / img_rel
+    thumb_abs = config.media_dir / thumb_rel
+
+    img_abs.write_bytes(data_bytes)
+    thumb_abs.write_bytes(thumb_bytes)
+
+    sha256 = hashlib.sha256(data_bytes).hexdigest()
+    guessed_mime, _ = mimetypes.guess_type(safe_orig)
+    mime = content_type if (content_type and content_type.startswith("image/")) else (guessed_mime or f"image/{img_format.lower()}")
+
+    existing_images = list(
+        db.execute(
+            select(ObjectImage)
+            .where(ObjectImage.object_id == obj.id)
+            .order_by(ObjectImage.sort_order.asc(), ObjectImage.id.asc())
+        ).scalars().all()
+    )
+    is_primary = make_primary or len(existing_images) == 0
+    if is_primary:
+        for existing in existing_images:
+            existing.is_primary = False
+
+    next_order = (max((im.sort_order for im in existing_images), default=-1) + 1)
+
+    record = ObjectImage(
+        object_id=obj.id,
+        file_path=img_rel,
+        thumb_path=thumb_rel,
+        original_filename=safe_orig,
+        mime_type=mime,
+        file_size=len(data_bytes),
+        sha256=sha256,
+        width=width,
+        height=height,
+        caption=(caption or "").strip() or None,
+        sort_order=next_order,
+        is_primary=is_primary,
+        uploaded_by=user.id if user else None,
+    )
+    db.add(record)
+    db.flush()
+
+    log_audit_event(
+        db,
+        user=user,
+        entity_type="object",
+        entity_id=obj.id,
+        action="upload_image",
+        summary=f"Uploaded image '{safe_orig}' to {obj.accession_number}",
+    )
+    db.commit()
+    db.refresh(record)
+    return record
+
+
+def set_primary_image(db: Session, *, obj: CollectionObject, image_id: int, user: User) -> None:
+    """Mark one image on an object as the primary image."""
+    images = list(
+        db.execute(select(ObjectImage).where(ObjectImage.object_id == obj.id)).scalars().all()
+    )
+    target = next((im for im in images if im.id == image_id), None)
+    if target is None:
+        raise ValueError("Image not found on this object.")
+    for im in images:
+        im.is_primary = im.id == image_id
+    log_audit_event(
+        db,
+        user=user,
+        entity_type="object",
+        entity_id=obj.id,
+        action="update",
+        summary=f"Set '{target.original_filename}' as primary image for {obj.accession_number}",
+    )
+    db.commit()
+
+
+def reorder_object_image(
+    db: Session,
+    *,
+    obj: CollectionObject,
+    image_id: int,
+    direction: str,
+    user: User,
+) -> None:
+    """Move an image earlier ('up') or later ('down') in the object's gallery order."""
+    images = list(
+        db.execute(
+            select(ObjectImage)
+            .where(ObjectImage.object_id == obj.id)
+            .order_by(ObjectImage.sort_order.asc(), ObjectImage.id.asc())
+        ).scalars().all()
+    )
+    for idx, im in enumerate(images):
+        im.sort_order = idx
+
+    target_idx = next((idx for idx, im in enumerate(images) if im.id == image_id), None)
+    if target_idx is None:
+        raise ValueError("Image not found.")
+
+    swap_idx = target_idx - 1 if direction == "up" else target_idx + 1
+    if 0 <= swap_idx < len(images):
+        images[target_idx].sort_order, images[swap_idx].sort_order = (
+            images[swap_idx].sort_order,
+            images[target_idx].sort_order,
+        )
+        log_audit_event(
+            db,
+            user=user,
+            entity_type="object",
+            entity_id=obj.id,
+            action="update",
+            summary=f"Reordered image '{images[target_idx].original_filename}' on {obj.accession_number}",
+        )
+        db.commit()
+
+
+def update_image_caption(
+    db: Session,
+    *,
+    obj: CollectionObject,
+    image_id: int,
+    caption: str | None,
+    user: User,
+) -> None:
+    """Update an image caption."""
+    image = db.execute(
+        select(ObjectImage).where(ObjectImage.id == image_id, ObjectImage.object_id == obj.id)
+    ).scalar_one_or_none()
+    if image is None:
+        raise ValueError("Image not found.")
+    old_caption = image.caption
+    new_caption = (caption or "").strip() or None
+    image.caption = new_caption
+    log_audit_event(
+        db,
+        user=user,
+        entity_type="object",
+        entity_id=obj.id,
+        action="update",
+        summary=f"Updated caption for '{image.original_filename}'",
+        changes={"image_caption": {"old": old_caption, "new": new_caption}},
+    )
+    db.commit()
+
+
+def delete_object_image(
+    db: Session,
+    config: AppConfig,
+    *,
+    obj: CollectionObject,
+    image_id: int,
+    user: User,
+) -> None:
+    """Remove an image record, clean up disk files, and ensure primary flag continuity."""
+    image = db.execute(
+        select(ObjectImage).where(ObjectImage.id == image_id, ObjectImage.object_id == obj.id)
+    ).scalar_one_or_none()
+    if image is None:
+        raise ValueError("Image not found.")
+
+    was_primary = image.is_primary
+    img_abs = config.media_dir / image.file_path
+    thumb_abs = config.media_dir / image.thumb_path
+    orig_name = image.original_filename
+
+    db.delete(image)
+    db.flush()
+
+    if was_primary:
+        next_img = db.execute(
+            select(ObjectImage)
+            .where(ObjectImage.object_id == obj.id)
+            .order_by(ObjectImage.sort_order.asc(), ObjectImage.id.asc())
+            .limit(1)
+        ).scalar_one_or_none()
+        if next_img is not None:
+            next_img.is_primary = True
+
+    log_audit_event(
+        db,
+        user=user,
+        entity_type="object",
+        entity_id=obj.id,
+        action="delete_image",
+        summary=f"Removed image '{orig_name}' from {obj.accession_number}",
+    )
+    db.commit()
+
+    for path in (img_abs, thumb_abs):
+        try:
+            if path.is_file():
+                path.unlink()
+        except OSError:
+            pass
+
+
+def add_object_document(
+    db: Session,
+    config: AppConfig,
+    *,
+    obj: CollectionObject,
+    filename: str,
+    content_type: str | None,
+    data_bytes: bytes,
+    title: str | None,
+    doc_type: str | None,
+    user: User | None = None,
+) -> ObjectDocument:
+    """Store an attached document on disk and record metadata in object_documents."""
+    if not data_bytes:
+        raise ValueError("Uploaded document file is empty.")
+    if len(data_bytes) > MAX_DOC_BYTES:
+        raise ValueError("Document exceeds the 50 MB upload limit.")
+
+    safe_orig = _sanitize_filename(filename, fallback="document.bin")
+    unique_id = uuid.uuid4().hex[:12]
+    doc_rel = f"docs/{obj.id}_{unique_id}_{safe_orig}"
+    doc_abs = config.media_dir / doc_rel
+    doc_abs.write_bytes(data_bytes)
+
+    sha256 = hashlib.sha256(data_bytes).hexdigest()
+    guessed_mime, _ = mimetypes.guess_type(safe_orig)
+    mime = content_type or guessed_mime or "application/octet-stream"
+    clean_title = (title or "").strip() or Path(safe_orig).stem
+
+    doc = ObjectDocument(
+        object_id=obj.id,
+        file_path=doc_rel,
+        original_filename=safe_orig,
+        title=clean_title[:255],
+        doc_type=(doc_type or "").strip()[:60] or "Other",
+        mime_type=mime[:100],
+        file_size=len(data_bytes),
+        sha256=sha256,
+        uploaded_by=user.id if user else None,
+    )
+    db.add(doc)
+    db.flush()
+
+    log_audit_event(
+        db,
+        user=user,
+        entity_type="object",
+        entity_id=obj.id,
+        action="upload_document",
+        summary=f"Attached document '{clean_title}' to {obj.accession_number}",
+    )
+    db.commit()
+    db.refresh(doc)
+    return doc
+
+
+def delete_object_document(
+    db: Session,
+    config: AppConfig,
+    *,
+    obj: CollectionObject,
+    doc_id: int,
+    user: User,
+) -> None:
+    """Remove an attached document from DB and disk."""
+    doc = db.execute(
+        select(ObjectDocument).where(ObjectDocument.id == doc_id, ObjectDocument.object_id == obj.id)
+    ).scalar_one_or_none()
+    if doc is None:
+        raise ValueError("Document not found.")
+
+    doc_abs = config.media_dir / doc.file_path
+    doc_title = doc.title
+    db.delete(doc)
+    log_audit_event(
+        db,
+        user=user,
+        entity_type="object",
+        entity_id=obj.id,
+        action="delete_document",
+        summary=f"Removed document '{doc_title}' from {obj.accession_number}",
+    )
+    db.commit()
+
+    try:
+        if doc_abs.is_file():
+            doc_abs.unlink()
+    except OSError:
+        pass

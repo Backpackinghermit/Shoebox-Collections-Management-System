@@ -1,0 +1,11 @@
+<aside class="sidebar" aria-label="Settings sections">
+  <a href="/" class="sidebar-item" style="font-weight:500;">‹ Back to collection</a>
+  <div class="sidebar-heading">Settings</div>
+  <a href="/settings" class="sidebar-item {% if settings_section is not defined or settings_section == 'general' %}active{% endif %}" {% if settings_section is not defined or settings_section == 'general' %}aria-current="page"{% endif %}>General</a>
+  <a href="/settings/users" class="sidebar-item {% if settings_section is defined and settings_section == 'users' %}active{% endif %}" {% if settings_section is defined and settings_section == 'users' %}aria-current="page"{% endif %}>Users &amp; permissions</a>
+  <a href="/settings/fields" class="sidebar-item {% if settings_section is defined and settings_section == 'fields' %}active{% endif %}" {% if settings_section is defined and settings_section == 'fields' %}aria-current="page"{% endif %}>Fields &amp; columns</a>
+  <a href="/settings/features" class="sidebar-item {% if settings_section is defined and settings_section == 'features' %}active{% endif %}" {% if settings_section is defined and settings_section == 'features' %}aria-current="page"{% endif %}>Features</a>
+  <a href="/settings/import-export" class="sidebar-item {% if settings_section is defined and settings_section == 'import_export' %}active{% endif %}" {% if settings_section is defined and settings_section == 'import_export' %}aria-current="page"{% endif %}>Import &amp; export</a>
+  <a href="/settings/backup" class="sidebar-item {% if settings_section is defined and settings_section == 'backup' %}active{% endif %}" {% if settings_section is defined and settings_section == 'backup' %}aria-current="page"{% endif %}>Backup &amp; restore</a>
+  <a href="/settings/deaccessioned" class="sidebar-item {% if settings_section is defined and settings_section == 'deaccessioned' %}active{% endif %}" {% if settings_section is defined and settings_section == 'deaccessioned' %}aria-current="page"{% endif %}>Deaccessioned</a>
+</aside>

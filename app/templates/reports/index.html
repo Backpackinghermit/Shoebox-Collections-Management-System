@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% block title %}Reports — {{ institution_name or "Collections" }}{% endblock %}
+
+{% block content %}
+<div class="object-topbar">
+  <a href="/">All Objects</a>
+  <span style="color:var(--text-secondary);">/</span>
+  <span>Reports</span>
+  <div class="header-spacer"></div>
+  <a href="/" class="btn">Back to All Objects</a>
+</div>
+
+<main class="content-area" style="padding:24px 36px;">
+  <div style="max-width:880px;margin:0 auto;display:flex;flex-direction:column;gap:20px;">
+    <div>
+      <h1 class="object-title" style="font-size:28px;margin-bottom:4px;">Reports</h1>
+      <p style="margin:0;color:var(--text-secondary);font-size:14px;">
+        Run printable HTML reports (Print → Save as PDF in your browser) or download streaming CSV spreadsheets.
+      </p>
+    </div>
+
+    {% for rep in reports %}
+    <section class="card" style="padding:20px 24px;">
+      <div style="display:flex;align-items:baseline;gap:10px;margin-bottom:4px;">
+        <h2 style="font-size:17px;margin:0;">{{ rep.title }}</h2>
+        {% if rep.is_example %}
+        <span class="chip" style="font-size:11px;">Example</span>
+        {% endif %}
+      </div>
+      <p style="margin:0 0 14px;font-size:14px;color:var(--text-secondary);">{{ rep.description }}</p>
+
+      <form method="get" action="/reports/{{ rep.id }}/run">
+        {% if rep.params %}
+        <div class="form-grid-2" style="margin-bottom:14px;">
+          {% for p in rep.params %}
+          <div class="form-group" style="margin-bottom:0;">
+            <label for="rep_{{ rep.id }}_{{ p.name }}">{{ p.label }}</label>
+            {% if p.param_type == 'select' %}
+            <select id="rep_{{ rep.id }}_{{ p.name }}" name="{{ p.name }}" class="form-control">
+              {% for val, lbl in p.choices %}
+              <option value="{{ val }}" {% if val == p.default %}selected{% endif %}>{{ lbl }}</option>
+              {% endfor %}
+            </select>
+            {% elif p.param_type == 'date' %}
+            <input id="rep_{{ rep.id }}_{{ p.name }}" type="date" name="{{ p.name }}" class="form-control" value="{{ p.default }}">
+            {% else %}
+            <input id="rep_{{ rep.id }}_{{ p.name }}" type="text" name="{{ p.name }}" class="form-control" value="{{ p.default }}">
+            {% endif %}
+          </div>
+          {% endfor %}
+        </div>
+        {% endif %}
+        <div style="display:flex;gap:10px;flex-wrap:wrap;">
+          <button type="submit" name="format" value="html" class="btn btn-primary">Open printable report</button>
+          <button type="submit" name="format" value="csv" class="btn">Download CSV</button>
+        </div>
+      </form>
+    </section>
+    {% endfor %}
+  </div>
+</main>
+{% endblock %}

@@ -1,0 +1,109 @@
+{% extends "base.html" %}
+{% block title %}Loan Agreement {{ loan.loan_number }} — {{ institution_name or "Collections" }}{% endblock %}
+
+{% block content %}
+<div style="background:var(--surface);flex:1;padding:24px;">
+  <div style="max-width:860px;margin:0 auto;">
+    <div class="no-print" style="display:flex;align-items:center;justify-content:space-between;margin-bottom:20px;">
+      <a href="/loans/{{ loan.id }}" class="btn">‹ Back to loan</a>
+      <button type="button" class="btn btn-primary" onclick="window.print()">Print loan agreement</button>
+    </div>
+
+    <div style="border:1.5px solid #1B2420;border-radius:6px;padding:32px;background:#FFFFFF;">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid #1B2420;padding-bottom:16px;margin-bottom:20px;">
+        <div>
+          <div style="font-size:12px;text-transform:uppercase;letter-spacing:0.06em;color:#4A5750;">
+            {{ institution_name or "Collections" }}
+          </div>
+          <h1 style="font-family:var(--font-serif);font-size:28px;margin:4px 0 0;">
+            {{ 'Outgoing Loan Agreement' if loan.direction == 'outgoing' else 'Incoming Loan Receipt & Agreement' }}
+          </h1>
+        </div>
+        <div class="mono" style="font-size:15px;font-weight:600;border:1px solid #1B2420;padding:6px 12px;border-radius:4px;">
+          {{ loan.loan_number }}
+        </div>
+      </div>
+
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:24px;margin-bottom:24px;">
+        <div>
+          <div style="font-size:12px;font-weight:600;text-transform:uppercase;color:#4A5750;margin-bottom:4px;">
+            {{ 'Lender' if loan.direction == 'outgoing' else 'Borrower' }}
+          </div>
+          <div style="font-weight:600;">{{ institution_name or "Institution" }}</div>
+        </div>
+        <div>
+          <div style="font-size:12px;font-weight:600;text-transform:uppercase;color:#4A5750;margin-bottom:4px;">
+            {{ 'Borrower' if loan.direction == 'outgoing' else 'Lender' }}
+          </div>
+          <div style="font-weight:600;">{{ loan.counterparty_name }}</div>
+          {% if loan.contact_details %}
+          <div style="white-space:pre-line;font-size:13px;color:#4A5750;margin-top:4px;">{{ loan.contact_details }}</div>
+          {% endif %}
+        </div>
+      </div>
+
+      <div style="margin-bottom:24px;padding:12px 14px;background:#F3F5F2;border-radius:4px;">
+        <strong>Loan Period:</strong>
+        {{ loan.start_date.strftime('%B %-d, %Y') if loan.start_date else 'TBD' }}
+        through
+        {{ loan.end_date.strftime('%B %-d, %Y') if loan.end_date else 'TBD' }}
+      </div>
+
+      <h2 style="font-size:16px;margin:0 0 10px;">Schedule of Objects ({{ object_entries|length }})</h2>
+      <table class="spreadsheet-table" style="border:1px solid var(--border);min-width:0;margin-bottom:24px;">
+        <thead>
+          <tr>
+            <th>Accession #</th>
+            <th>Title &amp; Maker</th>
+            <th>Date</th>
+            <th>Dimensions</th>
+            <th>Condition</th>
+            <th>Notes</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for entry in object_entries %}
+          {% set obj = entry.obj %}
+          {% set lo = entry.loan_object %}
+          <tr>
+            <td class="mono">{{ obj.accession_number }}</td>
+            <td>
+              <div style="font-weight:600;">{{ obj.title }}</div>
+              {% if obj.maker %}<div style="font-size:12px;color:#4A5750;">{{ obj.maker }}</div>{% endif %}
+            </td>
+            <td>{{ obj.date_display or "—" }}</td>
+            <td>{{ obj.dimensions or "—" }}</td>
+            <td>{{ obj.condition or "—" }}</td>
+            <td>{{ lo.notes or "" }}</td>
+          </tr>
+          {% else %}
+          <tr>
+            <td colspan="6" style="text-align:center;color:var(--text-secondary);padding:18px;">No objects listed on this loan.</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+
+      {% if loan.notes %}
+      <div style="margin-bottom:28px;">
+        <h2 style="font-size:15px;margin:0 0 6px;">Special Conditions &amp; Notes</h2>
+        <div style="white-space:pre-line;font-size:14px;">{{ loan.notes }}</div>
+      </div>
+      {% endif %}
+
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:36px;margin-top:44px;padding-top:16px;">
+        <div>
+          <div style="border-bottom:1px solid #1B2420;height:32px;margin-bottom:6px;"></div>
+          <div style="font-size:13px;color:#4A5750;">Authorized Signature — {{ institution_name or "Institution" }} &amp; Date</div>
+        </div>
+        <div>
+          <div style="border-bottom:1px solid #1B2420;height:32px;margin-bottom:6px;"></div>
+          <div style="font-size:13px;color:#4A5750;">Authorized Signature — {{ loan.counterparty_name }} &amp; Date</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block footer_left %}<span>Printable loan agreement · {{ loan.loan_number }}</span>{% endblock %}

@@ -1,0 +1,154 @@
+{% extends "base.html" %}
+{% set hide_tabs = True %}
+{% block title %}Import &amp; Export — {{ institution_name or "Collections" }}{% endblock %}
+
+{% block content %}
+<div class="workspace-main">
+  {% include "settings/_sidebar.html" %}
+
+  <main class="content-area" style="padding:24px;">
+    <div style="max-width:1040px;display:flex;flex-direction:column;gap:24px;">
+      <div>
+        <h1 class="object-title" style="font-size:28px;margin-bottom:4px;">Import &amp; export</h1>
+        <p style="color:var(--text-secondary);margin:0;">
+          Bring in spreadsheets from Excel or CSV with validation and undo, or export your collection anytime so you are never locked in.
+        </p>
+      </div>
+
+      {% if flash_message %}
+      <div class="alert alert-success" role="status" style="margin:0;">{{ flash_message }}</div>
+      {% endif %}
+
+      {% if error_message %}
+      <div class="alert alert-error" role="alert" style="margin:0;">{{ error_message }}</div>
+      {% endif %}
+
+      <div class="form-grid-2" style="align-items:start;">
+        {# Import Wizard Upload Card #}
+        <div class="card">
+          <h2 class="detail-section-title" style="font-size:18px;margin-bottom:6px;">Import from spreadsheet</h2>
+          <p style="color:var(--text-secondary);font-size:13px;margin:0 0 16px;">
+            Upload a <strong>.csv</strong>, <strong>.tsv</strong>, or <strong>.xlsx</strong> file. You will preview rows, map columns, review validation checks, and see a dry run before anything is written.
+          </p>
+          <form method="post" action="/settings/import/upload" enctype="multipart/form-data">
+            <div class="form-group">
+              <label for="import_file_input">Spreadsheet file (.csv, .tsv, .xlsx) *</label>
+              <input id="import_file_input" type="file" name="file" accept=".csv,.tsv,.xlsx" required class="form-control">
+            </div>
+            <button type="submit" class="btn btn-primary">Upload &amp; preview →</button>
+          </form>
+        </div>
+
+        {# Export Collection Card #}
+        <div class="card">
+          <h2 class="detail-section-title" style="font-size:18px;margin-bottom:6px;">Export collection</h2>
+          <p style="color:var(--text-secondary);font-size:13px;margin:0 0 16px;">
+            Exports core metadata, custom fields, location paths, and list memberships. CSV exports include a UTF-8 BOM so Microsoft Excel opens special characters cleanly.
+          </p>
+
+          <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:18px;">
+            <a href="/settings/export?format=csv&amp;export_scope=full" class="btn btn-primary">Download full CSV</a>
+            <a href="/settings/export?format=xlsx&amp;export_scope=full" class="btn">Download full XLSX</a>
+          </div>
+
+            <form method="get" action="/settings/export" style="border-top:1px solid var(--border-subtle);padding-top:14px;">
+            <input type="hidden" name="export_scope" value="view">
+            <label for="export_view_select" style="display:block;font-size:13px;font-weight:500;margin-bottom:6px;">Or export a specific view / list (only visible modules)</label>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <select id="export_view_select" name="view" class="form-control" style="flex:1;min-width:160px;padding:6px 10px;font-size:14px;">
+                <option value="all">All objects</option>
+                <option value="on_view">On view</option>
+                <option value="in_storage">In storage</option>
+                <option value="needs_conservation">Needs conservation</option>
+                {% for lst in user_lists %}
+                <option value="list:{{ lst.id }}">List: {{ lst.name }}</option>
+                {% endfor %}
+              </select>
+              <select name="format" class="form-control" style="width:100px;padding:6px 10px;font-size:14px;" aria-label="Export format">
+                <option value="csv">CSV</option>
+                <option value="xlsx">XLSX</option>
+              </select>
+              <button type="submit" class="btn">Export view</button>
+            </div>
+            <div style="margin-top:8px;">
+              <label for="export_q" style="display:block;font-size:13px;font-weight:500;margin-bottom:4px;">Only objects matching search (optional)</label>
+              <input id="export_q" type="search" name="q" class="form-control" style="padding:6px 10px;font-size:14px;" placeholder="e.g. indigo">
+            </div>
+          </form>
+        </div>
+      </div>
+
+      {# Import History & Undo Table #}
+      <div>
+        <h2 class="detail-section-title" style="font-size:18px;margin-bottom:10px;">Import history &amp; undo</h2>
+        {% if import_jobs %}
+        <div class="spreadsheet-wrap" style="margin:0;">
+          <table class="spreadsheet-table" style="min-width:680px;">
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>File</th>
+                <th>Mode</th>
+                <th>Created</th>
+                <th>Updated</th>
+                <th>Skipped</th>
+                <th>Run by</th>
+                <th>Status</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for job, actor_name, edited_count in import_jobs %}
+              <tr>
+                <td class="mono" style="font-size:12px;">{{ job.created_at.strftime('%Y-%m-%d %H:%M UTC') }}</td>
+                <td style="font-weight:500;">{{ job.filename }}</td>
+                <td>{{ job.mode|replace('_', ' ')|title }}</td>
+                <td class="mono">{{ job.created_count }}</td>
+                <td class="mono">{{ job.updated_count }}</td>
+                <td class="mono">{{ job.skipped_count }}</td>
+                <td>{{ actor_name }}</td>
+                <td>
+                  {% if job.status == 'committed' %}
+                  <span class="status-dot dot-green">Committed</span>
+                  {% else %}
+                  <span class="status-dot dot-neutral">Undone</span>
+                  {% endif %}
+                </td>
+                <td style="text-align:right;">
+                  {% if job.status == 'committed' %}
+                  <form
+                    method="post"
+                    action="/settings/import/jobs/{{ job.id }}/undo"
+                    style="margin:0;display:flex;flex-direction:column;align-items:flex-end;gap:4px;"
+                    data-filename="{{ job.filename }}"
+                    onsubmit="return confirm('Undo import of ' + this.dataset.filename + '? Newly created objects ({{ job.created_count }}) will be deleted and updated objects ({{ job.updated_count }}) will revert to their previous values.');"
+                  >
+                    {% if edited_count %}
+                    <label style="font-size:12px;color:var(--chip-amber);display:flex;gap:6px;align-items:center;max-width:260px;text-align:right;">
+                      <input type="checkbox" name="confirm_discard_edits" value="true" required>
+                      {{ edited_count }} object(s) edited since import — discard those edits
+                    </label>
+                    {% endif %}
+                    <button type="submit" class="btn btn-sm" style="color:var(--chip-red);">Undo import</button>
+                  </form>
+                  {% else %}
+                  <span style="font-size:12px;color:var(--text-secondary);">Undone</span>
+                  {% endif %}
+                </td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% else %}
+        <div class="card" style="color:var(--text-secondary);">
+          No spreadsheet imports have been committed yet.
+        </div>
+        {% endif %}
+      </div>
+    </div>
+  </main>
+</div>
+{% endblock %}
+
+{% block footer_left %}<span>Settings · Import &amp; export</span>{% endblock %}

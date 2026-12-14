@@ -1,0 +1,1156 @@
+{% extends "base.html" %}
+{% block title %}{{ obj.title }} ({{ obj.accession_number }}) — {{ institution_name or "Collections" }}{% endblock %}
+
+{% macro status_dot_class(st) -%}
+  {%- if st == 'On view' or st == 'Excellent' or st == 'Good' -%}dot-green
+  {%- elif st in ('In storage', 'On loan') -%}dot-blue
+  {%- elif st in ('Needs conservation', 'Fair') -%}dot-amber
+  {%- elif st in ('Deaccessioned', 'Poor', 'Overdue') -%}dot-red
+  {%- else -%}dot-neutral{%- endif -%}
+{%- endmacro %}
+
+{% block content %}
+<div class="object-topbar">
+  <a href="/">All Objects</a>
+  <span style="color:var(--text-secondary);">/</span>
+  <span class="mono">{{ obj.accession_number }}</span>
+  <div class="header-spacer"></div>
+
+  {% if prev_id %}
+  <a href="/objects/{{ prev_id }}" class="btn">‹ Previous</a>
+  {% else %}
+  <button type="button" class="btn" disabled>‹ Previous</button>
+  {% endif %}
+
+  {% if next_id %}
+  <a href="/objects/{{ next_id }}" class="btn">Next ›</a>
+  {% else %}
+  <button type="button" class="btn" disabled>Next ›</button>
+  {% endif %}
+
+  <a href="/objects/{{ obj.id }}/label" class="btn">Print label</a>
+  {% if current_user.role != 'viewer' %}
+  <button type="button" class="btn" onclick="document.getElementById('obj-add-to-list-dialog').showModal()">Add to list ▾</button>
+
+  {% if edit_mode %}
+  <a href="/objects/{{ obj.id }}?tab={{ subtab }}" class="btn">Cancel</a>
+  <button type="submit" form="object-edit-form" class="btn btn-primary">Save changes</button>
+  {% else %}
+  <a href="/objects/{{ obj.id }}?tab={{ subtab if subtab in ('overview', 'condition') else 'overview' }}&amp;edit=1" class="btn btn-primary">Edit</a>
+  {% endif %}
+  {% endif %}
+</div>
+
+{% if flash_message %}
+<div style="padding:0 24px 14px;background:var(--surface);">
+  <div class="alert alert-success" role="status" style="margin:0;">{{ flash_message }}</div>
+</div>
+{% endif %}
+
+{% if conflict_error %}
+<div style="padding:0 24px 14px;background:var(--surface);">
+  <div class="alert alert-warning" role="alert" style="margin:0;">
+    <div style="font-weight:600;margin-bottom:4px;">Concurrent edit conflict — overwrite prevented</div>
+    <div>{{ conflict_error }}</div>
+    <div style="margin-top:8px;font-size:13px;">
+      Your unsaved edits are preserved in the form below alongside the latest saved values (version {{ obj.version }}). Click <strong>Save changes</strong> to apply your edits over the latest version, or <a href="/objects/{{ obj.id }}">discard your draft</a>.
+    </div>
+  </div>
+</div>
+{% endif %}
+
+{% if form_error %}
+<div style="padding:0 24px 14px;background:var(--surface);">
+  <div class="alert alert-error" role="alert" style="margin:0;">{{ form_error }}</div>
+</div>
+{% endif %}
+
+<main class="object-layout">
+  {# Left Column: Primary Image, Thumbnail Gallery, and List Memberships #}
+  <div style="display:flex;flex-direction:column;gap:14px;">
+    <div class="media-viewer">
+      {% if active_image %}
+      <img src="/media/{{ active_image.file_path }}" alt="{{ active_image.caption or obj.title }}">
+      {% else %}
+      <span>No photo uploaded</span>
+      {% endif %}
+    </div>
+
+    {% if active_image %}
+    <div style="display:flex;flex-direction:column;gap:8px;background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:10px 12px;font-size:13px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+        <span style="font-weight:500;">{{ active_image.caption or active_image.original_filename }}</span>
+        <span style="color:var(--text-secondary);font-size:12px;">
+          {% if active_image.width and active_image.height %}{{ active_image.width }}×{{ active_image.height }} · {% endif %}
+          {{ (active_image.file_size / 1024)|round(1) }} KB
+        </span>
+      </div>
+      {% if current_user.role != 'viewer' %}
+      <div style="display:flex;gap:6px;flex-wrap:wrap;">
+        {% if not active_image.is_primary %}
+        <form method="post" action="/objects/{{ obj.id }}/images/{{ active_image.id }}/primary" style="margin:0;">
+          <button type="submit" class="btn btn-sm">Set primary</button>
+        </form>
+        {% else %}
+        <span class="chip active" style="font-size:12px;">Primary photo</span>
+        {% endif %}
+
+        {% if images|length > 1 %}
+        <form method="post" action="/objects/{{ obj.id }}/images/{{ active_image.id }}/reorder" style="margin:0;">
+          <input type="hidden" name="direction" value="up">
+          <button type="submit" class="btn btn-sm" aria-label="Move image earlier">‹ Earlier</button>
+        </form>
+        <form method="post" action="/objects/{{ obj.id }}/images/{{ active_image.id }}/reorder" style="margin:0;">
+          <input type="hidden" name="direction" value="down">
+          <button type="submit" class="btn btn-sm" aria-label="Move image later">Later ›</button>
+        </form>
+        {% endif %}
+
+        <button type="button" class="btn btn-sm" onclick="document.getElementById('caption-dialog').showModal()">Caption</button>
+
+        <form method="post" action="/objects/{{ obj.id }}/images/{{ active_image.id }}/delete" style="margin:0;" onsubmit="return confirm('Remove this image from the object?');">
+          <button type="submit" class="btn btn-sm" style="color:var(--chip-red);">Remove</button>
+        </form>
+      </div>
+      {% endif %}
+    </div>
+    {% endif %}
+
+    <div class="gallery-strip">
+      {% for im in images %}
+      <a
+        href="/objects/{{ obj.id }}?img={{ im.id }}{% if subtab != 'overview' %}&amp;tab={{ subtab }}{% endif %}"
+        class="gallery-thumb-btn {% if active_image and active_image.id == im.id %}active{% endif %}"
+        aria-label="View image {{ loop.index }} ({{ im.caption or im.original_filename }})"
+      >
+        <img src="/media/{{ im.thumb_path }}" alt="">
+        {% if im.is_primary %}<span class="primary-badge">1st</span>{% endif %}
+      </a>
+      {% endfor %}
+      {% if current_user.role != 'viewer' %}
+      <button
+        type="button"
+        class="btn"
+        style="height:64px;"
+        onclick="document.getElementById('upload-image-dialog').showModal()"
+      >+ Add image</button>
+      {% endif %}
+    </div>
+
+    <div class="detail-section">
+      <p class="detail-section-title">In these lists</p>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+        {% for lst in memberships.lists %}
+        <a href="{{ lst.href }}" class="chip active">{{ lst.chip_label or lst.name }}</a>
+        {% endfor %}
+        {% for exh in memberships.exhibitions %}
+        <a href="{{ exh.href }}" class="chip active">{{ exh.chip_label or exh.name }}</a>
+        {% endfor %}
+        {% for ln in memberships.loans %}
+        <a href="{{ ln.href }}" class="chip active">{{ ln.chip_label }}</a>
+        {% endfor %}
+        {% if enabled_modules.get('accessions') and obj.accession %}
+        <a href="/accessions?id={{ obj.accession.id }}" class="chip active">Lot: {{ obj.accession.accession_number }}</a>
+        {% endif %}
+        {% if current_user.role != 'viewer' %}
+        <button type="button" class="chip" onclick="document.getElementById('obj-add-to-list-dialog').showModal()">Add to list +</button>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+
+  {# Right Column: Title, Chips, Sub-Tabs, and Record Content #}
+  <div style="display:flex;flex-direction:column;gap:18px;min-width:0;">
+    <div>
+      <h1 class="object-title">{{ obj.title }}</h1>
+      <div style="display:flex;align-items:center;gap:16px;flex-wrap:wrap;">
+        {% if current_user.role == 'viewer' %}
+        <span class="status-dot {{ status_dot_class(obj.status) }}">{{ obj.status }}</span>
+        {% else %}
+        <form method="post" action="/objects/{{ obj.id }}/status" style="margin:0;display:inline-flex;align-items:center;gap:8px;">
+          <span id="quick-status-dot" class="status-dot {{ status_dot_class(obj.status) }}" aria-hidden="true"></span>
+          <label for="quick-status-select" class="sr-only">Object status</label>
+          <select
+            id="quick-status-select"
+            name="status"
+            class="inline-status-select"
+            aria-label="Object status"
+            data-no-dirty="true"
+            hx-post="/objects/{{ obj.id }}/status"
+            hx-trigger="change"
+            hx-target="#quick-status-saved"
+            hx-swap="innerHTML"
+            onchange="(function(sel){var d=document.getElementById('quick-status-dot');if(d){var v=sel.value;d.className='status-dot '+(v==='On view'?'dot-green':(v==='In storage'||v==='On loan')?'dot-blue':v==='Deaccessioned'?'dot-red':'dot-neutral');}var s=document.getElementById('quick-status-saved');if(s){s.style.opacity='1';clearTimeout(s._t);s._t=setTimeout(function(){s.style.opacity='0';},1800);}})(this)"
+          >
+            {% for st in status_options %}
+            <option value="{{ st }}" {% if obj.status == st %}selected{% endif %}>{{ st }}</option>
+            {% endfor %}
+            {% if obj.status not in status_options %}
+            <option value="{{ obj.status }}" selected>{{ obj.status }}</option>
+            {% endif %}
+          </select>
+          <span id="quick-status-saved" role="status" aria-live="polite" style="font-size:12px;color:var(--accent);font-weight:500;transition:opacity 0.3s ease;"></span>
+        </form>
+        {% endif %}
+        {% if obj.condition %}
+        <span class="status-dot {{ status_dot_class(obj.condition) }}">Condition: {{ obj.condition|lower }}</span>
+        {% endif %}
+        {% if obj.needs_conservation %}
+        <span class="chip" style="border-color:#d97706;background:#fef3c7;color:#92400e;">Needs conservation</span>
+        {% endif %}
+      </div>
+    </div>
+
+    {# Sub-Tabs stay visible in both read and edit mode so the layout never shifts #}
+    <nav class="subtabs" aria-label="Object record sections">
+      <a href="/objects/{{ obj.id }}?tab=overview" class="subtab-link {% if subtab == 'overview' %}active{% endif %}">Overview</a>
+      <a href="/objects/{{ obj.id }}?tab=condition" class="subtab-link {% if subtab == 'condition' %}active{% endif %}">Condition</a>
+      <a href="/objects/{{ obj.id }}?tab=locations" class="subtab-link {% if subtab == 'locations' %}active{% endif %}">Location history ({{ location_history|length }})</a>
+      {% if enabled_modules.get('loans') %}
+      <a href="/objects/{{ obj.id }}?tab=loans" class="subtab-link {% if subtab == 'loans' %}active{% endif %}">Loans</a>
+      {% endif %}
+      {% if enabled_modules.get('exhibitions') %}
+      <a href="/objects/{{ obj.id }}?tab=exhibitions" class="subtab-link {% if subtab == 'exhibitions' %}active{% endif %}">Exhibitions</a>
+      {% endif %}
+      <a href="/objects/{{ obj.id }}?tab=documents" class="subtab-link {% if subtab == 'documents' %}active{% endif %}">Documents ({{ documents|length }})</a>
+      <a href="/objects/{{ obj.id }}?tab=history" class="subtab-link {% if subtab == 'history' %}active{% endif %}">History</a>
+      {% if current_user.role == 'admin' %}
+      <a href="/objects/{{ obj.id }}?tab=advanced" class="subtab-link {% if subtab == 'advanced' %}active{% endif %}">Advanced</a>
+      {% endif %}
+    </nav>
+
+    {% if edit_mode %}
+    {# Tab-Scoped Single-Column Edit Form matching View Mode kv-list layout #}
+    {% set d = form_data if form_data is not none else {} %}
+    {% set use_draft = form_data is not none %}
+    {% set active_edit_tab = 'condition' if subtab == 'condition' else 'overview' %}
+    <form id="object-edit-form" method="post" action="/objects/{{ obj.id }}/edit">
+      <input type="hidden" name="version" value="{{ obj.version }}">
+      <input type="hidden" name="edit_tab" value="{{ active_edit_tab }}">
+
+      {% if active_edit_tab == 'condition' %}
+      <dl class="kv-list">
+        <dt><label for="edit_condition">Current condition</label></dt>
+        <dd>
+          {% set cond_val = d.get('condition', '') if use_draft else (obj.condition or '') %}
+          <select id="edit_condition" name="condition" class="inline-edit-input">
+            <option value="">— Not recorded —</option>
+            {% for cond in condition_options %}
+            <option value="{{ cond }}" {% if cond_val == cond %}selected{% endif %}>{{ cond }}</option>
+            {% endfor %}
+            {% if cond_val and cond_val not in condition_options %}
+            <option value="{{ cond_val }}" selected>{{ cond_val }}</option>
+            {% endif %}
+          </select>
+        </dd>
+
+        <dt><label for="edit_condition_notes">Condition notes</label></dt>
+        <dd>
+          <textarea id="edit_condition_notes" name="condition_notes" class="inline-edit-input" rows="4">{{ d.get('condition_notes', '') if use_draft else (obj.condition_notes or '') }}</textarea>
+        </dd>
+      </dl>
+
+      {% else %}
+      <dl class="kv-list">
+        <dt><label for="edit_accession">Accession # *</label></dt>
+        <dd>
+          <input id="edit_accession" type="text" name="accession_number" class="inline-edit-input mono" required maxlength="100" value="{{ d.get('accession_number', '') if use_draft else obj.accession_number }}">
+          {% if conflict_error and d.get('accession_number') != obj.accession_number %}
+          <div class="form-help">Currently saved: <strong>{{ obj.accession_number }}</strong></div>
+          {% endif %}
+        </dd>
+
+        <dt><label for="edit_accession_date">Accession date</label></dt>
+        <dd>
+          {% set acc_dt_val = d.get('accession_date', '') if use_draft else (obj.accession_date.isoformat() if obj.accession_date else '') %}
+          <input id="edit_accession_date" type="date" name="accession_date" class="inline-edit-input" value="{{ acc_dt_val }}">
+        </dd>
+
+        <dt><label for="edit_title">Title *</label></dt>
+        <dd>
+          {% set title_val = d.get('title', '') if use_draft else obj.title %}
+          <input id="edit_title" type="text" name="title" class="inline-edit-input" required maxlength="255" value="{{ title_val }}">
+          {% if conflict_error and title_val != obj.title %}
+          <div class="form-help">Currently saved: <strong>{{ obj.title }}</strong></div>
+          {% endif %}
+        </dd>
+
+        <dt><label for="edit_object_type">Object name</label></dt>
+        <dd>
+          <input id="edit_object_type" type="text" name="object_type" class="inline-edit-input" maxlength="120" value="{{ d.get('object_type', '') if use_draft else (obj.object_type or '') }}">
+        </dd>
+
+        <dt><label for="edit_maker">Maker / culture</label></dt>
+        <dd>
+          <input id="edit_maker" type="text" name="maker" class="inline-edit-input" maxlength="255" value="{{ d.get('maker', '') if use_draft else (obj.maker or '') }}">
+        </dd>
+
+        <dt><label for="edit_date_display">Date</label></dt>
+        <dd>
+          <input id="edit_date_display" type="text" name="date_display" class="inline-edit-input" maxlength="120" value="{{ d.get('date_display', '') if use_draft else (obj.date_display or '') }}">
+        </dd>
+
+        <dt><label for="edit_description">Description</label></dt>
+        <dd>
+          {% set desc_val = d.get('description', '') if use_draft else (obj.description or '') %}
+          <textarea id="edit_description" name="description" class="inline-edit-input" rows="3">{{ desc_val }}</textarea>
+          {% if conflict_error and desc_val != (obj.description or '') %}
+          <div class="form-help">Currently saved: <strong>{{ obj.description or '—' }}</strong></div>
+          {% endif %}
+        </dd>
+
+        <dt><label for="edit_medium">Materials</label></dt>
+        <dd>
+          <input id="edit_medium" type="text" name="medium" class="inline-edit-input" maxlength="500" value="{{ d.get('medium', '') if use_draft else (obj.medium or '') }}">
+        </dd>
+
+        <dt><label for="edit_dimensions">Dimensions</label></dt>
+        <dd>
+          <input id="edit_dimensions" type="text" name="dimensions" class="inline-edit-input" maxlength="255" value="{{ d.get('dimensions', '') if use_draft else (obj.dimensions or '') }}">
+        </dd>
+
+        <dt><label for="edit_location">Current location</label></dt>
+        <dd>
+          {% set loc_val = (d.get('current_location_id', '') if use_draft else (obj.current_location_id or ''))|string %}
+          <select id="edit_location" name="current_location_id" class="inline-edit-input">
+            <option value="">— Unassigned —</option>
+            {% for loc in locations %}
+            <option value="{{ loc.id }}" {% if loc_val == (loc.id|string) %}selected{% endif %}>{{ loc.tree_label }}</option>
+            {% endfor %}
+          </select>
+        </dd>
+
+        <dt><label for="edit_provenance">Provenance</label></dt>
+        <dd>
+          <textarea id="edit_provenance" name="provenance" class="inline-edit-input" rows="2">{{ d.get('provenance', '') if use_draft else (obj.provenance or '') }}</textarea>
+        </dd>
+
+        <dt><label for="edit_credit_line">Credit line</label></dt>
+        <dd>
+          <input id="edit_credit_line" type="text" name="credit_line" class="inline-edit-input" maxlength="255" value="{{ d.get('credit_line', '') if use_draft else (obj.credit_line or '') }}">
+        </dd>
+
+        <dt><label for="edit_keywords">Keywords</label></dt>
+        <dd>
+          <input id="edit_keywords" type="text" name="keywords" class="inline-edit-input" maxlength="500" value="{{ d.get('keywords', '') if use_draft else (obj.keywords or '') }}">
+        </dd>
+
+        {% for defn in custom_defs %}
+        {% set cf_val = draft_custom.get(defn.id, '') if draft_custom is not none else stored_custom_map.get(defn.id, '') %}
+        <dt><label for="edit_cf_{{ defn.id }}">{{ defn.label }}</label></dt>
+        <dd>
+          {% if defn.field_type == 'choice' %}
+          <select id="edit_cf_{{ defn.id }}" name="cf_{{ defn.id }}" class="inline-edit-input">
+            <option value="">— Select —</option>
+            {% for ch in custom_choices.get(defn.id, []) %}
+            <option value="{{ ch }}" {% if cf_val == ch %}selected{% endif %}>{{ ch }}</option>
+            {% endfor %}
+          </select>
+          {% elif defn.field_type == 'number' %}
+          <input id="edit_cf_{{ defn.id }}" type="number" step="any" name="cf_{{ defn.id }}" class="inline-edit-input" value="{{ cf_val }}">
+          {% elif defn.field_type == 'date' %}
+          <input id="edit_cf_{{ defn.id }}" type="date" name="cf_{{ defn.id }}" class="inline-edit-input" value="{{ cf_val }}">
+          {% else %}
+          <input id="edit_cf_{{ defn.id }}" type="text" name="cf_{{ defn.id }}" class="inline-edit-input" maxlength="1000" value="{{ cf_val }}">
+          {% endif %}
+        </dd>
+        {% endfor %}
+
+        <dt><label for="edit_notes">Notes</label></dt>
+        <dd>
+          {% set notes_val = d.get('notes', '') if use_draft else (obj.notes or '') %}
+          <textarea id="edit_notes" name="notes" class="inline-edit-input" rows="2">{{ notes_val }}</textarea>
+          {% if conflict_error and notes_val != (obj.notes or '') %}
+          <div class="form-help">Currently saved: <strong>{{ obj.notes or '—' }}</strong></div>
+          {% endif %}
+        </dd>
+      </dl>
+      {% endif %}
+
+      <div style="display:flex;align-items:center;justify-content:flex-end;gap:10px;padding-top:18px;margin-top:8px;">
+        <a href="/objects/{{ obj.id }}?tab={{ active_edit_tab }}" class="btn">Cancel</a>
+        <button type="submit" class="btn btn-primary">Save changes</button>
+      </div>
+    </form>
+
+    {% else %}
+    {# Read Mode Content #}
+
+    {% if subtab == 'overview' %}
+    <dl class="kv-list">
+      <dt>Accession #</dt>
+      <dd class="mono">{{ obj.accession_number }}</dd>
+
+      <dt>Accession date</dt>
+      <dd class="mono">{{ obj.accession_date.isoformat() if obj.accession_date else "—" }}</dd>
+
+      <dt>Object name</dt>
+      <dd>{{ obj.object_type or "—" }}</dd>
+
+      <dt>Maker / culture</dt>
+      <dd>{{ obj.maker or "—" }}</dd>
+
+      <dt>Date</dt>
+      <dd>{{ obj.date_display or "—" }}</dd>
+
+      <dt>Description</dt>
+      <dd>{{ obj.description or "—" }}</dd>
+
+      <dt>Materials</dt>
+      <dd>
+        {% if materials_list %}
+          {% for mat in materials_list %}<span class="chip" style="margin:0 4px 4px 0;">{{ mat }}</span>{% endfor %}
+        {% else %}
+          —
+        {% endif %}
+      </dd>
+
+      <dt>Dimensions</dt>
+      <dd>{{ obj.dimensions or "—" }}</dd>
+
+      <dt>Current location</dt>
+      <dd>
+        <span>{{ obj.current_location.full_path if obj.current_location else "Unassigned" }}</span>
+        {% if current_user.role != 'viewer' %}
+        &nbsp;
+        <a href="#move" onclick="event.preventDefault();document.getElementById('move-location-dialog').showModal();">Move…</a>
+        {% endif %}
+      </dd>
+
+      <dt>Provenance</dt>
+      <dd>{{ obj.provenance or "—" }}</dd>
+
+      <dt>Credit line</dt>
+      <dd>{{ obj.credit_line or "—" }}</dd>
+
+      <dt>Keywords</dt>
+      <dd>
+        {% if keywords_list %}
+          {% for kw in keywords_list %}<span class="chip" style="margin:0 4px 4px 0;">{{ kw }}</span>{% endfor %}
+        {% else %}
+          —
+        {% endif %}
+      </dd>
+
+      {% for defn in custom_defs %}
+      <dt>{{ defn.label }}</dt>
+      <dd>
+        {{ stored_custom_map.get(defn.id) or "—" }}
+        {% if loop.last and current_user.role == 'admin' %}
+        &nbsp; <a href="#add-field" onclick="event.preventDefault();document.getElementById('add-custom-field-dialog').showModal();">+ Add field</a>
+        {% endif %}
+      </dd>
+      {% endfor %}
+
+      {% if not custom_defs and current_user.role == 'admin' %}
+      <dt>Custom fields</dt>
+      <dd>
+        <span style="color:var(--text-secondary);">None defined yet</span>
+        &nbsp; <a href="#add-field" onclick="event.preventDefault();document.getElementById('add-custom-field-dialog').showModal();">+ Add field</a>
+      </dd>
+      {% endif %}
+    </dl>
+
+    <div class="detail-section">
+      <p class="detail-section-title">Notes</p>
+      <div style="white-space:pre-line;color:var(--text);">{{ obj.notes or "No additional notes recorded." }}</div>
+    </div>
+
+    {% if obj.parent_object %}
+    <div class="detail-section">
+      <p class="detail-section-title">Part of</p>
+      <a href="/objects/{{ obj.parent_object.id }}" class="chip active">
+        <span class="mono">{{ obj.parent_object.accession_number }}</span> — {{ obj.parent_object.title }}
+      </a>
+    </div>
+    {% endif %}
+
+    {% if parts or current_user.role != 'viewer' %}
+    <div class="detail-section">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:6px;">
+        <p class="detail-section-title" style="margin:0;">Parts ({{ parts|length }})</p>
+        {% if current_user.role != 'viewer' %}
+        <button type="button" class="btn btn-sm" onclick="document.getElementById('add-part-dialog').showModal()">+ Add part</button>
+        {% endif %}
+      </div>
+      {% if parts %}
+      <div style="display:flex;gap:6px;flex-wrap:wrap;">
+        {% for p in parts %}
+        <a href="/objects/{{ p.id }}" class="chip"><span class="mono">{{ p.accession_number }}</span> · {{ p.title }}</a>
+        {% endfor %}
+      </div>
+      {% else %}
+      <div style="font-size:13px;color:var(--text-secondary);">No separate parts recorded.</div>
+      {% endif %}
+    </div>
+    {% endif %}
+
+    <div style="font-size:12px;color:var(--text-secondary);border-top:1px solid var(--border-subtle);padding-top:10px;">
+      Record version {{ obj.version }} · Created {{ obj.created_at.strftime('%Y-%m-%d %H:%M UTC') }} by {{ creator_name }} · Last modified {{ obj.updated_at.strftime('%Y-%m-%d %H:%M UTC') }} by {{ updater_name }}
+    </div>
+
+    {% elif subtab == 'condition' %}
+    <dl class="kv-list">
+      <dt>Current condition</dt>
+      <dd>
+        {% if obj.condition %}
+        <span class="status-dot {{ status_dot_class(obj.condition) }}">{{ obj.condition }}</span>
+        {% else %}
+        Not recorded
+        {% endif %}
+      </dd>
+      <dt>Needs conservation</dt>
+      <dd>
+        {% if current_user.role == 'viewer' %}
+          {% if obj.needs_conservation %}
+          <span class="chip" style="border-color:#d97706;background:#fef3c7;color:#92400e;">Yes — Needs conservation</span>
+          {% else %}
+          No
+          {% endif %}
+        {% else %}
+        <form method="post" action="/objects/{{ obj.id }}/needs-conservation" style="margin:0;display:inline;">
+          <button
+            type="submit"
+            class="chip {% if obj.needs_conservation %}active{% endif %}"
+            style="{% if obj.needs_conservation %}border-color:#d97706;background:#fef3c7;color:#92400e;{% endif %}"
+          >{% if obj.needs_conservation %}✓ Needs conservation (click to clear){% else %}+ Flag as Needs conservation{% endif %}</button>
+        </form>
+        {% endif %}
+      </dd>
+      <dt>Condition notes</dt>
+      <dd style="white-space:pre-line;">{{ obj.condition_notes or "No detailed condition notes recorded." }}</dd>
+    </dl>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;">
+      {% if current_user.role != 'viewer' %}
+      <a href="/objects/{{ obj.id }}?tab=condition&amp;edit=1" class="btn">Update condition</a>
+      {% if enabled_modules.get('condition_reports') %}
+      <button type="button" class="btn btn-primary" onclick="document.getElementById('add-condition-report-dialog').showModal()">+ Log condition report</button>
+      {% endif %}
+      {% endif %}
+    </div>
+
+    {% if enabled_modules.get('condition_reports') %}
+    <div class="detail-section" style="margin-top:8px;">
+      <p class="detail-section-title">Condition history ({{ condition_reports|length }})</p>
+      {% if condition_reports %}
+      <div style="border:1px solid var(--border);border-radius:6px;overflow-x:auto;">
+        <table class="spreadsheet-table" style="min-width:520px;">
+          <thead>
+            <tr>
+              <th>Date</th>
+              <th>Condition</th>
+              <th>Priority</th>
+              <th>Examiner</th>
+              <th>Next check</th>
+              <th>Notes / Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for rep in condition_reports %}
+            <tr>
+              <td class="mono" style="font-size:12px;">{{ rep.checked_date.isoformat() }}</td>
+              <td>{{ rep.overall_condition }}</td>
+              <td>{{ rep.priority }}</td>
+              <td>{{ rep.examiner or "—" }}</td>
+              <td class="mono" style="font-size:12px;">{{ rep.next_check_date.isoformat() if rep.next_check_date else "—" }}</td>
+              <td style="white-space:pre-line;">{{ rep.summary_notes or "" }}{% if rep.recommended_actions %}<div style="font-size:12px;color:var(--text-secondary);">Action: {{ rep.recommended_actions }}</div>{% endif %}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <p style="margin:0;font-size:13px;color:var(--text-secondary);">No dated condition reports logged yet.</p>
+      {% endif %}
+    </div>
+    {% endif %}
+
+    {% elif subtab == 'locations' %}
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;">
+      <div>
+        <strong>Current location:</strong>
+        <span>{{ obj.current_location.full_path if obj.current_location else "Unassigned" }}</span>
+      </div>
+      {% if current_user.role != 'viewer' %}
+      <button type="button" class="btn btn-primary" onclick="document.getElementById('move-location-dialog').showModal()">Move object…</button>
+      {% endif %}
+    </div>
+
+    {% if location_history %}
+    <div style="border:1px solid var(--border);border-radius:6px;overflow-x:auto;">
+      <table class="spreadsheet-table" style="min-width:540px;">
+        <thead>
+          <tr>
+            <th>Date &amp; time</th>
+            <th>From</th>
+            <th>To</th>
+            <th>Moved by</th>
+            <th>Reason</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for entry in location_history %}
+          <tr>
+            <td class="mono" style="font-size:12px;">{{ entry.moved_at.strftime('%Y-%m-%d %H:%M') }}</td>
+            <td>{{ entry.from_location }}</td>
+            <td style="font-weight:500;">{{ entry.to_location }}</td>
+            <td>{{ entry.moved_by }}</td>
+            <td>{{ entry.reason or "—" }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <p style="color:var(--text-secondary);">No movement history recorded yet.</p>
+    {% endif %}
+
+    {% elif subtab == 'loans' and enabled_modules.get('loans') %}
+    {% if memberships.loans %}
+    <div style="border:1px solid var(--border);border-radius:6px;overflow-x:auto;">
+      <table class="spreadsheet-table" style="min-width:500px;">
+        <thead>
+          <tr>
+            <th>Loan #</th>
+            <th>Direction</th>
+            <th>Borrower / Lender</th>
+            <th>Dates</th>
+            <th>Status</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for ln in memberships.loans %}
+          <tr>
+            <td class="mono"><a href="{{ ln.href }}">{{ ln.loan_number }}</a></td>
+            <td>{{ ln.direction|title }}</td>
+            <td>{{ ln.counterparty_name }}</td>
+            <td>{{ ln.start_date or "—" }} → {{ ln.end_date or "—" }}</td>
+            <td>{{ ln.status|title }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <p style="color:var(--text-secondary);">This object is not associated with any loans.</p>
+    {% endif %}
+
+    {% elif subtab == 'exhibitions' and enabled_modules.get('exhibitions') %}
+    {% if memberships.exhibitions %}
+    <div style="border:1px solid var(--border);border-radius:6px;overflow-x:auto;">
+      <table class="spreadsheet-table" style="min-width:500px;">
+        <thead>
+          <tr>
+            <th>Exhibition</th>
+            <th>Venue</th>
+            <th>Dates</th>
+            <th>Case / Mount</th>
+            <th>Prep status</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for exh in memberships.exhibitions %}
+          <tr>
+            <td style="font-weight:500;"><a href="{{ exh.href }}">{{ exh.name }}</a></td>
+            <td>{{ exh.venue or "—" }}</td>
+            <td>{{ exh.opens_on or "—" }} – {{ exh.closes_on or "—" }}</td>
+            <td>{{ exh.case_position or "—" }}{% if exh.mount_type %} ({{ exh.mount_type }}){% endif %}</td>
+            <td>{{ exh.prep_status|replace('_', ' ')|title }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <p style="color:var(--text-secondary);">This object is not currently included in any exhibitions.</p>
+    {% endif %}
+
+    {% elif subtab == 'documents' %}
+    {% if current_user.role != 'viewer' %}
+    <div class="card" style="padding:16px;">
+      <h2 class="detail-section-title">Attach document</h2>
+      <form method="post" action="/objects/{{ obj.id }}/documents" enctype="multipart/form-data">
+        <div class="form-grid-2">
+          <div class="form-group">
+            <label for="doc_title">Document title</label>
+            <input id="doc_title" type="text" name="title" class="form-control" maxlength="255" placeholder="e.g. 2026 Condition Assessment">
+          </div>
+          <div class="form-group">
+            <label for="doc_type">Document type</label>
+            <select id="doc_type" name="doc_type" class="form-control">
+              <option value="Condition report">Condition report</option>
+              <option value="Deed of gift">Deed of gift</option>
+              <option value="Correspondence">Correspondence</option>
+              <option value="Provenance">Provenance</option>
+              <option value="Other">Other</option>
+            </select>
+          </div>
+        </div>
+        <div style="display:flex;align-items:flex-end;gap:12px;flex-wrap:wrap;">
+          <div class="form-group" style="flex:1;margin-bottom:0;min-width:220px;">
+            <label for="doc_file">File (PDF, Word, text, image)</label>
+            <input id="doc_file" type="file" name="file" required class="form-control">
+          </div>
+          <button type="submit" class="btn btn-primary">Attach document</button>
+        </div>
+      </form>
+    </div>
+    {% endif %}
+
+    {% if documents %}
+    <div style="border:1px solid var(--border);border-radius:6px;overflow-x:auto;">
+      <table class="spreadsheet-table" style="min-width:540px;">
+        <thead>
+          <tr>
+            <th>Title</th>
+            <th>Type</th>
+            <th>File</th>
+            <th>Size</th>
+            <th>Uploaded</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for doc in documents %}
+          <tr>
+            <td style="font-weight:500;">
+              <a href="/media/{{ doc.file_path }}" target="_blank" rel="noopener">{{ doc.title }}</a>
+            </td>
+            <td>{{ doc.doc_type or "Other" }}</td>
+            <td class="mono" style="font-size:12px;">{{ doc.original_filename }}</td>
+            <td>{{ (doc.file_size / 1024)|round(1) }} KB</td>
+            <td style="font-size:12px;color:var(--text-secondary);">{{ doc.uploaded_at.strftime('%Y-%m-%d') }}</td>
+            <td style="text-align:right;">
+              {% if current_user.role != 'viewer' %}
+              <form method="post" action="/objects/{{ obj.id }}/documents/{{ doc.id }}/delete" style="margin:0;" onsubmit="return confirm('Remove document {{ doc.title }}?');">
+                <button type="submit" class="btn btn-sm" style="color:var(--chip-red);">Remove</button>
+              </form>
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <p style="color:var(--text-secondary);">No documents attached to this object yet.</p>
+    {% endif %}
+
+    {% elif subtab == 'history' %}
+    {% if audit_logs %}
+    <div style="display:flex;flex-direction:column;gap:10px;">
+      {% for log in audit_logs %}
+      <div style="border:1px solid var(--border);border-radius:6px;padding:12px 14px;background:var(--bg);">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+          <div>
+            <strong>{{ log.username }}</strong>
+            <span style="color:var(--text-secondary);">· {{ log.summary }}</span>
+          </div>
+          <span class="mono" style="font-size:12px;color:var(--text-secondary);">{{ log.created_at.strftime('%Y-%m-%d %H:%M:%S UTC') }}</span>
+        </div>
+        {% if log.changes %}
+        <div style="margin-top:8px;font-size:13px;border-top:1px solid var(--border-subtle);padding-top:8px;">
+          {% for field_name, diff in log.changes.items() %}
+          <div style="margin-bottom:3px;">
+            <span style="color:var(--text-secondary);font-weight:500;">{{ field_name }}:</span>
+            <span style="text-decoration:line-through;color:var(--text-muted);">{{ diff.old if diff.old is not none else "—" }}</span>
+            →
+            <span>{{ diff.new if diff.new is not none else "—" }}</span>
+          </div>
+          {% endfor %}
+        </div>
+        {% endif %}
+      </div>
+      {% endfor %}
+    </div>
+    {% else %}
+    <p style="color:var(--text-secondary);">No audit history entries recorded yet.</p>
+    {% endif %}
+
+    {% elif subtab == 'advanced' and current_user.role == 'admin' %}
+    <div style="display:flex;flex-direction:column;gap:16px;">
+      <div class="card" style="padding:18px;">
+        <h2 class="detail-section-title" style="margin-bottom:6px;">Deaccession object</h2>
+        {% if obj.status != 'Deaccessioned' %}
+        <p style="margin:0 0 14px;color:var(--text-secondary);font-size:14px;">
+          Removes this record from the active All Objects list and moves it to <strong>Settings → Deaccessioned</strong> (visible to administrators). Requires typing <span class="mono">DEACCESSION</span>.
+        </p>
+        <button
+          type="button"
+          class="btn"
+          onclick="document.getElementById('deaccession-dialog').showModal()"
+        >Deaccession object…</button>
+        {% else %}
+        <p style="margin:0;color:var(--text-secondary);font-size:14px;">
+          This object is currently <strong>Deaccessioned</strong> and hidden from All Objects. Administrators can restore it from <strong>Settings → Deaccessioned</strong>.
+        </p>
+        {% endif %}
+      </div>
+
+      {% if current_user.role == 'admin' %}
+      <div class="card" style="padding:18px;border-color:#E5B8B3;">
+        <h2 class="detail-section-title" style="margin-bottom:6px;color:var(--chip-red);">Permanently delete object (Admin only)</h2>
+        <p style="margin:0 0 14px;color:var(--text-secondary);font-size:14px;">
+          Permanently erases this record along with all attached photos and documents. Requires typing the exact Accession # (<span class="mono">{{ obj.accession_number }}</span>). For normal collection removals, use <strong>Deaccession</strong> above instead.
+        </p>
+        <button
+          type="button"
+          class="btn"
+          style="color:var(--chip-red);border-color:var(--chip-red);"
+          onclick="document.getElementById('admin-delete-object-dialog').showModal()"
+        >Permanently delete object…</button>
+      </div>
+      {% endif %}
+    </div>
+    {% endif %}
+    {% endif %}
+  </div>
+</main>
+
+{# Admin-Only Typed-Confirmation Deaccession Dialog #}
+{% if current_user.role == 'admin' and obj.status != 'Deaccessioned' %}
+<dialog id="deaccession-dialog" class="modal-dialog" role="alertdialog" aria-labelledby="deacc-dialog-title">
+  <form method="post" action="/objects/{{ obj.id }}/deaccession">
+    <div class="modal-header">
+      <h2 id="deacc-dialog-title">Deaccession {{ obj.accession_number }}?</h2>
+      <button type="button" class="btn btn-sm" onclick="document.getElementById('deaccession-dialog').close()">Close</button>
+    </div>
+    <div class="modal-body">
+      <p style="margin:0 0 12px;">
+        Deaccessioning removes <strong>{{ obj.title }}</strong> from the active All Objects list and moves it to <strong>Settings → Deaccessioned</strong> (visible to administrators).
+      </p>
+      <div class="form-group">
+        <label for="deacc_reason">Reason / board authorization notes (optional)</label>
+        <input id="deacc_reason" type="text" name="reason" class="form-control" placeholder="e.g. Board vote 2026-11-12, transferred to State Archive">
+      </div>
+      <div class="form-group" style="margin-bottom:0;">
+        <label for="deacc_confirm">Type <span class="mono">DEACCESSION</span> to confirm *</label>
+        <input id="deacc_confirm" type="text" name="confirmation_text" class="form-control mono" required autocomplete="off" placeholder="DEACCESSION">
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button type="button" class="btn" onclick="document.getElementById('deaccession-dialog').close()">Cancel</button>
+      <button type="submit" class="btn btn-danger">Confirm deaccession</button>
+    </div>
+  </form>
+</dialog>
+{% endif %}
+
+{# Admin-Only Typed-Confirmation Permanent Delete Dialog #}
+{% if current_user.role == 'admin' %}
+<dialog id="admin-delete-object-dialog" class="modal-dialog" role="alertdialog" aria-labelledby="admin-del-obj-title">
+  <form method="post" action="/objects/{{ obj.id }}/delete">
+    <input type="hidden" name="return_to" value="/objects/{{ obj.id }}">
+    <div class="modal-header">
+      <h2 id="admin-del-obj-title">Permanently delete {{ obj.accession_number }}?</h2>
+      <button type="button" class="btn btn-sm" onclick="document.getElementById('admin-delete-object-dialog').close()">Close</button>
+    </div>
+    <div class="modal-body">
+      <p style="margin:0 0 12px;">
+        This will permanently erase <strong>{{ obj.title }}</strong> (<span class="mono">{{ obj.accession_number }}</span>) and all attached photos and documents. For normal removals from the collection, use <strong>Deaccession</strong> instead.
+      </p>
+      <div class="form-group" style="margin-bottom:0;">
+        <label for="admin_del_confirm">Type <span class="mono">{{ obj.accession_number }}</span> to confirm *</label>
+        <input id="admin_del_confirm" type="text" name="confirm_accession" class="form-control mono" required autocomplete="off" placeholder="{{ obj.accession_number }}">
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button type="button" class="btn" onclick="document.getElementById('admin-delete-object-dialog').close()">Cancel</button>
+      <button type="submit" class="btn btn-danger">Permanently delete</button>
+    </div>
+  </form>
+</dialog>
+{% endif %}
+
+{# Move Location Dialog #}
+<dialog id="move-location-dialog" class="modal-dialog" aria-labelledby="move-dialog-title">
+  <form method="post" action="/objects/{{ obj.id }}/move">
+    <input type="hidden" name="return_tab" value="{{ subtab }}">
+    <div class="modal-header">
+      <h2 id="move-dialog-title">Move {{ obj.accession_number }}</h2>
+      <button type="button" class="btn btn-sm" onclick="document.getElementById('move-location-dialog').close()">Close</button>
+    </div>
+    <div class="modal-body">
+      <div class="form-group">
+        <label>From location</label>
+        <div style="padding:8px 10px;background:var(--bg);border-radius:4px;border:1px solid var(--border);">
+          {{ obj.current_location.full_path if obj.current_location else "Unassigned" }}
+        </div>
+      </div>
+      <div class="form-group">
+        <label for="move_to_location_id">Destination location</label>
+        <select id="move_to_location_id" name="to_location_id" class="form-control">
+          <option value="">— Select destination —</option>
+          {% for loc in locations %}
+          <option value="{{ loc.id }}" {% if obj.current_location_id == loc.id %}selected{% endif %}>{{ loc.tree_label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      {% if current_user.role == 'admin' %}
+      <details style="margin-bottom:14px;font-size:13px;">
+        <summary style="cursor:pointer;color:var(--accent);font-weight:500;">+ Or create a new managed location</summary>
+        <div style="padding-top:10px;">
+          <div class="form-group">
+            <label for="new_location_name">New location name</label>
+            <input id="new_location_name" type="text" name="new_location_name" class="form-control" maxlength="120" placeholder="e.g. Shelf B-14">
+          </div>
+          <div class="form-group" style="margin-bottom:0;">
+            <label for="new_location_parent_id">Inside parent location (optional)</label>
+            <select id="new_location_parent_id" name="new_location_parent_id" class="form-control">
+              <option value="">— Top level —</option>
+              {% for loc in locations %}
+              <option value="{{ loc.id }}">{{ loc.tree_label }}</option>
+              {% endfor %}
+            </select>
+          </div>
+        </div>
+      </details>
+      {% endif %}
+      <div class="form-group" style="margin-bottom:{{ '12px' if parts else '0' }};">
+        <label for="move_reason">Reason / notes (optional)</label>
+        <input id="move_reason" type="text" name="reason" class="form-control" maxlength="255" placeholder="e.g. Installed in Gallery 2, Returned to storage…">
+      </div>
+      {% if parts %}
+      <label class="checkbox-card" style="margin-bottom:0;">
+        <input type="checkbox" name="move_parts" value="true" checked>
+        <span>Also move all <strong>{{ parts|length }}</strong> part{{ '' if parts|length == 1 else 's' }} with this object</span>
+      </label>
+      {% endif %}
+    </div>
+    <div class="modal-footer">
+      <button type="button" class="btn" onclick="document.getElementById('move-location-dialog').close()">Cancel</button>
+      <button type="submit" class="btn btn-primary">Record move</button>
+    </div>
+  </form>
+</dialog>
+
+{# Add Part Modal #}
+<dialog id="add-part-dialog" class="modal-dialog" aria-labelledby="add-part-title">
+  <form method="post" action="/objects/{{ obj.id }}/parts/new">
+    <div class="modal-header">
+      <h2 id="add-part-title">Add part to {{ obj.accession_number }}</h2>
+      <button type="button" class="btn btn-sm" onclick="document.getElementById('add-part-dialog').close()">Close</button>
+    </div>
+    <div class="modal-body">
+      <div class="form-group">
+        <label for="part_acc">Part accession # *</label>
+        <input id="part_acc" type="text" name="accession_number" class="form-control mono" required value="{{ suggested_part_number }}">
+      </div>
+      <div class="form-group" style="margin-bottom:0;">
+        <label for="part_title">Part title *</label>
+        <input id="part_title" type="text" name="title" class="form-control" required placeholder="e.g. {{ obj.title }} (Lid)">
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button type="button" class="btn" onclick="document.getElementById('add-part-dialog').close()">Cancel</button>
+      <button type="submit" class="btn btn-primary">Add part</button>
+    </div>
+  </form>
+</dialog>
+
+{# Log Condition Report Modal #}
+<dialog id="add-condition-report-dialog" class="modal-dialog" aria-labelledby="add-cr-title">
+  <form method="post" action="/objects/{{ obj.id }}/condition-reports/new">
+    <div class="modal-header">
+      <h2 id="add-cr-title">Log condition report</h2>
+      <button type="button" class="btn btn-sm" onclick="document.getElementById('add-condition-report-dialog').close()">Close</button>
+    </div>
+    <div class="modal-body">
+      <div class="form-grid-2">
+        <div class="form-group">
+          <label for="cr_date">Check date</label>
+          <input id="cr_date" type="date" name="checked_date" class="form-control">
+        </div>
+        <div class="form-group">
+          <label for="cr_cond">Overall condition *</label>
+          <select id="cr_cond" name="overall_condition" class="form-control" required>
+            {% for cond in condition_options %}
+            <option value="{{ cond }}" {% if obj.condition == cond %}selected{% endif %}>{{ cond }}</option>
+            {% endfor %}
+          </select>
+        </div>
+      </div>
+      <div class="form-grid-2">
+        <div class="form-group">
+          <label for="cr_priority">Priority</label>
+          <select id="cr_priority" name="priority" class="form-control">
+            <option value="Low">Low</option>
+            <option value="Medium">Medium</option>
+            <option value="High">High</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label for="cr_next">Next check date (optional)</label>
+          <input id="cr_next" type="date" name="next_check_date" class="form-control">
+        </div>
+      </div>
+      <div class="form-group">
+        <label for="cr_examiner">Examiner</label>
+        <input id="cr_examiner" type="text" name="examiner" class="form-control" value="{{ current_user.display_name }}">
+      </div>
+      <div class="form-group">
+        <label for="cr_notes">Summary notes</label>
+        <textarea id="cr_notes" name="summary_notes" class="form-control" rows="2"></textarea>
+      </div>
+      <div class="form-group">
+        <label for="cr_actions">Recommended actions</label>
+        <textarea id="cr_actions" name="recommended_actions" class="form-control" rows="2"></textarea>
+      </div>
+      <label class="checkbox-card" style="margin-bottom:0;">
+        <input type="checkbox" name="needs_conservation" value="true" {% if obj.needs_conservation %}checked{% endif %}>
+        <span>Flag object as <strong>Needs conservation</strong></span>
+      </label>
+    </div>
+    <div class="modal-footer">
+      <button type="button" class="btn" onclick="document.getElementById('add-condition-report-dialog').close()">Cancel</button>
+      <button type="submit" class="btn btn-primary">Save report</button>
+    </div>
+  </form>
+</dialog>
+
+{# Upload Image Dialog #}
+<dialog id="upload-image-dialog" class="modal-dialog" aria-labelledby="upload-image-title">
+  <form method="post" action="/objects/{{ obj.id }}/images" enctype="multipart/form-data">
+    <div class="modal-header">
+      <h2 id="upload-image-title">Add image</h2>
+      <button type="button" class="btn btn-sm" onclick="document.getElementById('upload-image-dialog').close()">Close</button>
+    </div>
+    <div class="modal-body">
+      <div class="form-group">
+        <label for="upload_img_file">Image file *</label>
+        <input id="upload_img_file" type="file" name="file" accept="image/*" required class="form-control">
+      </div>
+      <div class="form-group">
+        <label for="upload_img_caption">Caption (optional)</label>
+        <input id="upload_img_caption" type="text" name="caption" class="form-control" maxlength="500" placeholder="e.g. Detail of stitching on reverse">
+      </div>
+      <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+        <input type="checkbox" name="make_primary" value="true" {% if not images %}checked{% endif %} style="width:16px;height:16px;accent-color:var(--accent);">
+        <span>Make this the primary image</span>
+      </label>
+    </div>
+    <div class="modal-footer">
+      <button type="button" class="btn" onclick="document.getElementById('upload-image-dialog').close()">Cancel</button>
+      <button type="submit" class="btn btn-primary">Upload image</button>
+    </div>
+  </form>
+</dialog>
+
+{# Edit Active Image Caption Dialog #}
+{% if active_image %}
+<dialog id="caption-dialog" class="modal-dialog" aria-labelledby="caption-dialog-title">
+  <form method="post" action="/objects/{{ obj.id }}/images/{{ active_image.id }}/caption">
+    <div class="modal-header">
+      <h2 id="caption-dialog-title">Edit image caption</h2>
+      <button type="button" class="btn btn-sm" onclick="document.getElementById('caption-dialog').close()">Close</button>
+    </div>
+    <div class="modal-body">
+      <div class="form-group" style="margin-bottom:0;">
+        <label for="edit_img_caption">Caption</label>
+        <input id="edit_img_caption" type="text" name="caption" class="form-control" maxlength="500" value="{{ active_image.caption or '' }}">
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button type="button" class="btn" onclick="document.getElementById('caption-dialog').close()">Cancel</button>
+      <button type="submit" class="btn btn-primary">Save caption</button>
+    </div>
+  </form>
+</dialog>
+{% endif %}
+
+{# Add Object to List Dialog #}
+<dialog id="obj-add-to-list-dialog" class="modal-dialog" aria-labelledby="obj-add-list-title">
+  <form method="post" action="/objects/lists/add">
+    <input type="hidden" name="object_ids" value="{{ obj.id }}">
+    <input type="hidden" name="return_to" value="/objects/{{ obj.id }}">
+    <div class="modal-header">
+      <h2 id="obj-add-list-title">Add to list</h2>
+      <button type="button" class="btn btn-sm" onclick="document.getElementById('obj-add-to-list-dialog').close()">Close</button>
+    </div>
+    <div class="modal-body">
+      {% set has_targets = all_lists or module_targets.get('exhibitions') or module_targets.get('loans') %}
+      {% if has_targets %}
+      <div class="form-group">
+        <label for="obj_list_select">Destination list</label>
+        <select id="obj_list_select" name="target_ref" class="form-control">
+          <option value="">— Choose a list —</option>
+          {% if all_lists %}
+          <optgroup label="Lists">
+            {% for lst in all_lists %}
+            <option value="list:{{ lst.id }}">{{ lst.name }}</option>
+            {% endfor %}
+          </optgroup>
+          {% endif %}
+          {% if module_targets.get('exhibitions') %}
+          <optgroup label="Exhibitions">
+            {% for t in module_targets['exhibitions'] %}
+            <option value="exhibitions:{{ t.id }}">{{ t.label }} ({{ t.count }})</option>
+            {% endfor %}
+          </optgroup>
+          {% endif %}
+          {% if module_targets.get('loans') %}
+          <optgroup label="Loans">
+            {% for t in module_targets['loans'] %}
+            <option value="loans:{{ t.id }}">{{ t.label }} ({{ t.count }})</option>
+            {% endfor %}
+          </optgroup>
+          {% endif %}
+        </select>
+      </div>
+      <div style="text-align:center;color:var(--text-secondary);font-size:13px;margin:8px 0;">or create a new general list</div>
+      {% endif %}
+      <div class="form-group" style="margin-bottom:0;">
+        <label for="obj_new_list_name">New list name</label>
+        <input id="obj_new_list_name" type="text" name="new_list_name" class="form-control" maxlength="160" placeholder="e.g. Fall Research Selection">
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button type="button" class="btn" onclick="document.getElementById('obj-add-to-list-dialog').close()">Cancel</button>
+      <button type="submit" class="btn btn-primary">Add to list</button>
+    </div>
+  </form>
+</dialog>
+
+{# Admin Inline + Add Custom Field Dialog #}
+{% if current_user.role == 'admin' %}
+<dialog id="add-custom-field-dialog" class="modal-dialog" aria-labelledby="add-cf-title">
+  <form method="post" action="/objects/{{ obj.id }}/custom-fields">
+    <div class="modal-header">
+      <h2 id="add-cf-title">Add custom metadata field</h2>
+      <button type="button" class="btn btn-sm" onclick="document.getElementById('add-custom-field-dialog').close()">Close</button>
+    </div>
+    <div class="modal-body">
+      <div class="form-group">
+        <label for="cf_new_label">Field label *</label>
+        <input id="cf_new_label" type="text" name="label" class="form-control" required maxlength="120" placeholder="e.g. Donor Country, Culture / Period, Box #">
+      </div>
+      <div class="form-group">
+        <label for="cf_new_type">Field type</label>
+        <select id="cf_new_type" name="field_type" class="form-control" onchange="document.getElementById('cf-choices-wrap').style.display = (this.value === 'choice' ? 'block' : 'none');">
+          <option value="text">Text</option>
+          <option value="number">Number</option>
+          <option value="date">Date</option>
+          <option value="choice">Choice dropdown</option>
+        </select>
+      </div>
+      <div class="form-group" id="cf-choices-wrap" style="display:none;">
+        <label for="cf_new_choices">Allowed choices (comma-separated)</label>
+        <input id="cf_new_choices" type="text" name="choices_raw" class="form-control" placeholder="e.g. Gift, Purchase, Bequest">
+      </div>
+      <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+        <input type="checkbox" name="show_in_table" value="true" style="width:16px;height:16px;accent-color:var(--accent);">
+        <span>Show as a column in All Objects spreadsheet</span>
+      </label>
+    </div>
+    <div class="modal-footer">
+      <button type="button" class="btn" onclick="document.getElementById('add-custom-field-dialog').close()">Cancel</button>
+      <button type="submit" class="btn btn-primary">Add field</button>
+    </div>
+  </form>
+</dialog>
+{% endif %}
+{% endblock %}
+
+{% block footer_left %}
+<span>Object {{ obj.accession_number }} · Version {{ obj.version }}</span>
+{% endblock %}
