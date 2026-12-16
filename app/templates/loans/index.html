@@ -69,8 +69,8 @@
             {% endif %}
             <td style="font-weight:600;">{{ row.objects_summary }}</td>
             <td>{{ ln.counterparty_name }}</td>
-            <td>{{ ln.start_date.strftime('%b %-d, %Y') if ln.start_date else "—" }}</td>
-            <td>{{ ln.end_date.strftime('%b %-d, %Y') if ln.end_date else "—" }}</td>
+            <td>{{ ln.start_date.strftime('%b %d, %Y') if ln.start_date else "—" }}</td>
+            <td>{{ ln.end_date.strftime('%b %d, %Y') if ln.end_date else "—" }}</td>
             <td><span class="status-dot {{ row.status_dot }}">{{ row.status_label }}</span></td>
             <td>{{ ln.next_step or "—" }}</td>
           </tr>

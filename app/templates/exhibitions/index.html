@@ -74,8 +74,8 @@
         <h1 class="object-title" style="font-size:28px;margin-bottom:4px;">{{ active_exhibition.name }}</h1>
         <div style="font-size:14px;color:var(--text-secondary);">
           {{ active_exhibition.venue or "Venue TBD" }}
-          {% if active_exhibition.opens_on %} &nbsp;·&nbsp; Opens {{ active_exhibition.opens_on.strftime('%b %-d, %Y') }}{% endif %}
-          {% if active_exhibition.closes_on %} &nbsp;·&nbsp; Closes {{ active_exhibition.closes_on.strftime('%b %-d, %Y') }}{% endif %}
+          {% if active_exhibition.opens_on %} &nbsp;·&nbsp; Opens {{ active_exhibition.opens_on.strftime('%b %d, %Y') }}{% endif %}
+          {% if active_exhibition.closes_on %} &nbsp;·&nbsp; Closes {{ active_exhibition.closes_on.strftime('%b %d, %Y') }}{% endif %}
           {% if active_exhibition.curator %} &nbsp;·&nbsp; Curator: {{ active_exhibition.curator }}{% endif %}
         </div>
         {% if active_exhibition.notes %}
