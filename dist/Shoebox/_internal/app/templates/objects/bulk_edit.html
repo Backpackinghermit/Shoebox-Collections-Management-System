@@ -1,0 +1,283 @@
+{% extends "base.html" %}
+{% block title %}Bulk Edit — {{ institution_name or "Collections" }}{% endblock %}
+
+{% block content %}
+<div class="object-topbar">
+  <a href="/">All Objects</a>
+  <span style="color:var(--text-secondary);">/</span>
+  <span>Bulk Edit</span>
+  <div class="header-spacer"></div>
+  <a href="/" class="btn">Back to All Objects</a>
+</div>
+
+<main class="content-area" style="padding:24px 36px;">
+  <div style="max-width:920px;margin:0 auto;display:flex;flex-direction:column;gap:22px;">
+    <div>
+      <h1 class="object-title" style="font-size:28px;margin-bottom:4px;">Bulk edit objects</h1>
+      <p style="margin:0;color:var(--text-secondary);font-size:14px;">
+        Update a field or move locations across multiple objects in one transaction. Every bulk edit shows a preview first and can be undone.
+      </p>
+    </div>
+
+    {% if flash_message %}
+    <div class="alert alert-success" role="status" style="margin:0;">{{ flash_message }}</div>
+    {% endif %}
+    {% if error_message %}
+    <div class="alert alert-error" role="alert" style="margin:0;">{{ error_message }}</div>
+    {% endif %}
+
+    {% if apply_result %}
+    <div class="card" style="padding:18px 22px;border-color:var(--accent);">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+        <div>
+          <strong style="font-size:15px;">Bulk edit applied</strong>
+          <div style="font-size:13px;color:var(--text-secondary);margin-top:4px;">
+            Updated <strong>{{ apply_result.updated_count }}</strong> object{{ '' if apply_result.updated_count == 1 else 's' }}
+            {% if apply_result.unchanged_count %} · {{ apply_result.unchanged_count }} unchanged{% endif %}
+            {% if apply_result.skipped_conflicts %} · <span style="color:var(--chip-red);">{{ apply_result.skipped_conflicts|length }} skipped (modified by someone else)</span>{% endif %}
+          </div>
+        </div>
+        {% if apply_result.updated_count > 0 %}
+        <form method="post" action="/objects/bulk-edit/undo/{{ apply_result.batch_id }}" style="margin:0;">
+          <button type="submit" class="btn">Undo this bulk edit</button>
+        </form>
+        {% endif %}
+      </div>
+      {% if apply_result.skipped_conflicts %}
+      <ul style="margin:10px 0 0;padding-left:18px;font-size:13px;color:var(--chip-red);">
+        {% for sk in apply_result.skipped_conflicts %}
+        <li><span class="mono">{{ sk.accession_number }}</span> — {{ sk.title }}</li>
+        {% endfor %}
+      </ul>
+      {% endif %}
+    </div>
+    {% endif %}
+
+    {% if selected_ids %}
+    {# Step 1: Choose action & preview #}
+    <section class="card" style="padding:20px 24px;">
+      <h2 style="font-size:16px;margin:0 0 12px;">
+        1. Choose change for {{ selected_ids|length }} selected object{{ '' if selected_ids|length == 1 else 's' }}
+      </h2>
+      <form method="post" action="/objects/bulk-edit/preview">
+        <input type="hidden" name="selected_ids" value="{{ selected_ids|join(',') }}">
+
+        <div class="form-grid-2">
+          <div class="form-group">
+            <label for="bulk_action">Action</label>
+            <select id="bulk_action" name="action" class="form-control" onchange="toggleBulkActionFields()">
+              <option value="set_field" {% if form_state.action == 'set_field' %}selected{% endif %}>Set field value</option>
+              <option value="clear_field" {% if form_state.action == 'clear_field' %}selected{% endif %}>Clear field</option>
+              <option value="find_replace" {% if form_state.action == 'find_replace' %}selected{% endif %}>Find &amp; replace in text field</option>
+              <option value="set_location" {% if form_state.action == 'set_location' %}selected{% endif %}>Move to location (with history)</option>
+            </select>
+          </div>
+
+          <div class="form-group" id="bulk-field-group">
+            <label for="bulk_field">Field</label>
+            <select id="bulk_field" name="field" class="form-control" onchange="renderBulkValueInput()">
+              <optgroup label="Core fields">
+                {% for fkey, flbl, _clr in core_fields %}
+                <option value="{{ fkey }}" {% if form_state.field == fkey %}selected{% endif %}>{{ flbl }}</option>
+                {% endfor %}
+              </optgroup>
+              {% if custom_defs %}
+              <optgroup label="Custom fields">
+                {% for d in custom_defs %}
+                <option value="cf:{{ d.id }}" {% if form_state.field == ('cf:' ~ d.id) %}selected{% endif %}>{{ d.label }}</option>
+                {% endfor %}
+              </optgroup>
+              {% endif %}
+            </select>
+          </div>
+        </div>
+
+        <div id="bulk-set-value-group" class="form-group">
+          <label for="bulk_new_value">New value</label>
+          <div id="bulk-new-value-container" data-initial="{{ form_state.new_value or '' }}">
+            <input id="bulk_new_value" type="text" name="new_value" class="form-control" value="{{ form_state.new_value or '' }}">
+          </div>
+        </div>
+
+        <div id="bulk-find-replace-group" class="form-grid-2" style="display:none;">
+          <div class="form-group">
+            <label for="bulk_find_text">Find text</label>
+            <input id="bulk_find_text" type="text" name="find_text" class="form-control" value="{{ form_state.find_text or '' }}">
+          </div>
+          <div class="form-group">
+            <label for="bulk_replace_text">Replace with</label>
+            <input id="bulk_replace_text" type="text" name="replace_text" class="form-control" value="{{ form_state.replace_text or '' }}">
+          </div>
+        </div>
+
+        <div id="bulk-location-group" class="form-grid-2" style="display:none;">
+          <div class="form-group">
+            <label for="bulk_location_id">Destination location</label>
+            <select id="bulk_location_id" name="location_id" class="form-control">
+              <option value="">— Unassigned —</option>
+              {% for loc in locations %}
+              <option value="{{ loc.id }}" {% if (form_state.location_id|string) == (loc.id|string) %}selected{% endif %}>{{ loc.tree_label }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="bulk_move_reason">Movement reason</label>
+            <input id="bulk_move_reason" type="text" name="move_reason" class="form-control" value="{{ form_state.move_reason or '' }}" placeholder="e.g. Annual storage reorganization">
+          </div>
+        </div>
+
+        <div style="display:flex;justify-content:flex-end;gap:10px;">
+          <a href="/" class="btn">Cancel</a>
+          <button type="submit" class="btn btn-primary">Preview changes</button>
+        </div>
+      </form>
+    </section>
+    {% endif %}
+
+    {% if preview %}
+    {# Step 2: Dry-Run Preview & Confirm #}
+    <section class="card" style="padding:20px 24px;border-color:var(--accent);">
+      <h2 style="font-size:16px;margin:0 0 6px;">2. Preview before applying</h2>
+      <p style="margin:0 0 14px;font-size:14px;color:var(--text-secondary);">
+        Field: <strong>{{ preview.field_label }}</strong> ·
+        <strong>{{ preview.affected_count }}</strong> of {{ preview.total_selected }} selected objects will change.
+      </p>
+
+      <div style="border:1px solid var(--border);border-radius:6px;overflow-x:auto;margin-bottom:16px;">
+        <table class="spreadsheet-table" style="min-width:560px;">
+          <thead>
+            <tr>
+              <th>Accession #</th>
+              <th>Title</th>
+              <th>Before</th>
+              <th>After</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in preview.sample_rows %}
+            <tr>
+              <td class="mono">{{ row.accession_number }}</td>
+              <td>{{ row.title }}</td>
+              <td style="color:var(--text-secondary);">{{ row.before }}</td>
+              <td style="font-weight:{{ '600' if row.changed else '400' }};">{{ row.after }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+
+      <form method="post" action="/objects/bulk-edit/apply" style="display:flex;justify-content:flex-end;gap:10px;margin:0;">
+        <input type="hidden" name="selected_ids" value="{{ selected_ids|join(',') }}">
+        <input type="hidden" name="version_map_json" value="{{ version_map_json }}">
+        <input type="hidden" name="action" value="{{ form_state.action }}">
+        <input type="hidden" name="field" value="{{ form_state.field }}">
+        <input type="hidden" name="new_value" value="{{ form_state.new_value }}">
+        <input type="hidden" name="find_text" value="{{ form_state.find_text }}">
+        <input type="hidden" name="replace_text" value="{{ form_state.replace_text }}">
+        <input type="hidden" name="location_id" value="{{ form_state.location_id }}">
+        <input type="hidden" name="move_reason" value="{{ form_state.move_reason }}">
+        <a href="/" class="btn">Cancel</a>
+        <button type="submit" class="btn btn-primary" {% if preview.affected_count == 0 %}disabled{% endif %}>
+          Confirm &amp; update {{ preview.affected_count }} object{{ '' if preview.affected_count == 1 else 's' }}
+        </button>
+      </form>
+    </section>
+    {% endif %}
+
+    {# Recent Bulk Edit Batches with Undo #}
+    <section class="card" style="padding:20px 24px;">
+      <h2 style="font-size:16px;margin:0 0 12px;">Recent bulk edits</h2>
+      {% if recent_batches %}
+      <div style="border:1px solid var(--border);border-radius:6px;overflow-x:auto;">
+        <table class="spreadsheet-table" style="min-width:560px;">
+          <thead>
+            <tr>
+              <th>Date (UTC)</th>
+              <th>By</th>
+              <th>Summary</th>
+              <th>Objects</th>
+              <th style="text-align:right;">Action</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for b in recent_batches %}
+            <tr>
+              <td class="mono" style="font-size:12px;">{{ b.created_at.strftime('%Y-%m-%d %H:%M') }}</td>
+              <td>{{ b.username }}</td>
+              <td>{{ b.summary }}</td>
+              <td class="mono">{{ b.count }}</td>
+              <td style="text-align:right;">
+                {% if b.undone %}
+                <span class="chip">Undone</span>
+                {% else %}
+                <form method="post" action="/objects/bulk-edit/undo/{{ b.batch_id }}" style="margin:0;">
+                  <button type="submit" class="btn btn-sm">Undo</button>
+                </form>
+                {% endif %}
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <p style="margin:0;color:var(--text-secondary);font-size:14px;">No bulk edits have been run yet.</p>
+      {% endif %}
+    </section>
+  </div>
+</main>
+
+<script>
+  const _BULK_FIELD_META = {{ field_meta_json|safe }};
+
+  function renderBulkValueInput(preserveInitial) {
+    const fieldSel = document.getElementById("bulk_field");
+    const container = document.getElementById("bulk-new-value-container");
+    if (!fieldSel || !container) return;
+    const key = fieldSel.value;
+    const meta = _BULK_FIELD_META[key] || { type: "text" };
+    const existing = container.querySelector("[name='new_value']");
+    const currentVal = preserveInitial
+      ? (container.getAttribute("data-initial") || "")
+      : (existing ? existing.value : "");
+
+    container.innerHTML = "";
+    if (meta.type === "select") {
+      const sel = document.createElement("select");
+      sel.id = "bulk_new_value";
+      sel.name = "new_value";
+      sel.className = "form-control";
+      (meta.options || []).forEach(function (optVal) {
+        const opt = document.createElement("option");
+        opt.value = optVal;
+        opt.textContent = optVal;
+        if (optVal === currentVal) opt.selected = true;
+        sel.appendChild(opt);
+      });
+      container.appendChild(sel);
+    } else {
+      const inp = document.createElement("input");
+      inp.id = "bulk_new_value";
+      inp.name = "new_value";
+      inp.className = "form-control";
+      inp.type = meta.type === "date" ? "date" : (meta.type === "number" ? "number" : "text");
+      if (meta.type === "number") inp.step = "any";
+      inp.value = currentVal;
+      inp.placeholder = "Enter new value…";
+      container.appendChild(inp);
+    }
+  }
+
+  function toggleBulkActionFields() {
+    const act = document.getElementById("bulk_action");
+    if (!act) return;
+    const v = act.value;
+    document.getElementById("bulk-field-group").style.display = (v === "set_location") ? "none" : "";
+    document.getElementById("bulk-set-value-group").style.display = (v === "set_field") ? "" : "none";
+    document.getElementById("bulk-find-replace-group").style.display = (v === "find_replace") ? "" : "none";
+    document.getElementById("bulk-location-group").style.display = (v === "set_location") ? "" : "none";
+  }
+  toggleBulkActionFields();
+  renderBulkValueInput(true);
+</script>
+{% endblock %}

@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block title %}Log in — {{ institution_name or "Collections" }}{% endblock %}
+
+{% block content %}
+<main class="auth-container">
+  <div class="card">
+    <h1 style="font-family:var(--font-serif);font-size:24px;font-weight:600;margin:0 0 4px;">{{ institution_name or "Collections" }}</h1>
+    <p style="color:var(--text-secondary);margin:0 0 20px;">Sign in to access the collections database.</p>
+
+    {% if error %}
+    <div class="alert alert-error" role="alert">{{ error }}</div>
+    {% endif %}
+
+    {% if demo_mode %}
+    <div style="background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:14px 16px;margin-bottom:18px;">
+      <div style="font-weight:600;font-size:14px;margin-bottom:6px;">Try the live demo (1-click sign in)</div>
+      <p style="margin:0 0 12px;font-size:13px;color:var(--text-secondary);">
+        Explore freely — all changes are temporary and reset automatically.
+      </p>
+      <div style="display:flex;flex-direction:column;gap:8px;">
+        <form action="/login/demo" method="post" style="margin:0;">
+          <input type="hidden" name="role" value="admin">
+          <button type="submit" class="btn btn-primary" style="width:100%;">Enter Demo as Administrator</button>
+        </form>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+          <form action="/login/demo" method="post" style="margin:0;">
+            <input type="hidden" name="role" value="editor">
+            <button type="submit" class="btn" style="width:100%;">Try as Editor</button>
+          </form>
+          <form action="/login/demo" method="post" style="margin:0;">
+            <input type="hidden" name="role" value="viewer">
+            <button type="submit" class="btn" style="width:100%;">Try as Viewer</button>
+          </form>
+        </div>
+      </div>
+    </div>
+    {% endif %}
+
+    <form action="/login" method="post">
+      <div class="form-group">
+        <label for="username">Username</label>
+        <input type="text" id="username" name="username" class="form-control" autocomplete="username" autofocus required>
+      </div>
+      <div class="form-group">
+        <label for="password">Password</label>
+        <input type="password" id="password" name="password" class="form-control" autocomplete="current-password" required>
+      </div>
+      <button type="submit" class="btn btn-primary" style="width:100%;">Log in</button>
+    </form>
+  </div>
+</main>
+{% endblock %}

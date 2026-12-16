@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>{{ report.title }} — {{ institution_name }}</title>
+  <link rel="stylesheet" href="/static/css/app.css">
+  <style>
+    body { background: #fff; color: #111; margin: 0; padding: 24px 32px; font-family: var(--font-sans); }
+    .print-bar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 20px; padding-bottom: 12px; border-bottom: 1px solid var(--border); }
+    .report-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    .report-table th, .report-table td { border: 1px solid #d4d4d8; padding: 6px 8px; text-align: left; vertical-align: top; }
+    .report-table th { background: #f4f4f5; font-weight: 600; }
+    @media print {
+      .print-bar { display: none; }
+      body { padding: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="print-bar">
+    <a href="/reports" class="btn">← Back to Reports</a>
+    <button type="button" class="btn btn-primary" onclick="window.print()">Print / Save as PDF</button>
+  </div>
+
+  <header style="margin-bottom:16px;">
+    <h1 style="margin:0 0 4px;font-size:22px;">{{ report.title }}</h1>
+    <div style="font-size:13px;color:#52525b;">
+      {{ institution_name }} · Generated {{ generated_at }} · {{ rows|length }} row{{ '' if rows|length == 1 else 's' }}
+    </div>
+  </header>
+
+  <table class="report-table">
+    <thead>
+      <tr>
+        {% for h in headers %}
+        <th>{{ h }}</th>
+        {% endfor %}
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in rows %}
+      <tr>
+        {% for cell in row %}
+        <td>{{ cell }}</td>
+        {% endfor %}
+      </tr>
+      {% else %}
+      <tr>
+        <td colspan="{{ headers|length }}" style="text-align:center;color:#71717a;padding:18px;">No matching records.</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</body>
+</html>
