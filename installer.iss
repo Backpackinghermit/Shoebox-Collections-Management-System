@@ -11,7 +11,9 @@
 ;   dist\Shoebox-Setup.exe
 
 #define MyAppName "Shoebox"
-#define MyAppVersion "1.0.0"
+#ifndef MyAppVersion
+  #define MyAppVersion "1.0.0"
+#endif
 #define MyAppExeName "Shoebox.exe"
 
 [Setup]
