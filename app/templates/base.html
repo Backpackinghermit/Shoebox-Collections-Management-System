@@ -3,7 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{% block title %}{{ institution_name or "Collections" }}{% endblock %}</title>
+  <title>{% block title %}{{ institution_name or "Shoebox" }}{% endblock %}</title>
+  <link rel="icon" href="/static/img/shoebox-icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/static/css/app.css">
   <script src="/static/js/htmx.min.js" defer></script>
 </head>
@@ -21,9 +22,12 @@
 
   {% if current_user %}
   <header class="app-header">
-    <a href="/" class="brand-logo" style="text-decoration:none;">
-      {{ institution_name or "Collections" }}
-      <small>Collections</small>
+    <a href="/" class="brand-logo" style="text-decoration:none;display:inline-flex;align-items:center;gap:10px;">
+      <img src="/static/img/shoebox-icon.svg" alt="" width="28" height="28" style="flex-shrink:0;">
+      <span>
+        {{ institution_name or "Shoebox" }}
+        <small>Shoebox</small>
+      </span>
     </a>
 
     <form

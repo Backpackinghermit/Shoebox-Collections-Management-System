@@ -1287,6 +1287,24 @@ def set_primary_image_route(
     return RedirectResponse(url=f"/objects/{object_id}?img={image_id}&msg=image_updated", status_code=303)
 
 
+@router.post("/objects/{object_id}/images/reorder-list")
+def reorder_images_list_route(
+    object_id: int,
+    order: str = Form(""),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_editor),
+):
+    obj = _load_object_or_404(db, object_id)
+    by_id = {im.id: im for im in obj.images}
+    ordered_ids = [int(x) for x in order.split(",") if x.strip().isdigit() and int(x) in by_id]
+    remaining = [im.id for im in sorted(obj.images, key=lambda i: (i.sort_order, i.id)) if im.id not in ordered_ids]
+    for idx, img_id in enumerate(ordered_ids + remaining):
+        by_id[img_id].sort_order = idx
+        by_id[img_id].is_primary = (idx == 0)
+    db.commit()
+    return {"ok": True}
+
+
 @router.post("/objects/{object_id}/images/{image_id}/reorder")
 def reorder_image_route(
     object_id: int,

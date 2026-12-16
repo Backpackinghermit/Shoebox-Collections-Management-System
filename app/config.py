@@ -17,16 +17,31 @@ def get_bundle_root() -> Path:
 
 
 def _default_data_dir() -> Path:
-    """Return a writable default data directory (user app-data when frozen, ./data in dev)."""
+    """Return a writable default data directory (user or shared ProgramData when frozen, ./data in dev)."""
     if getattr(sys, "frozen", False):
         if sys.platform == "win32":
+            exe_str = str(Path(sys.executable).resolve()).lower()
+            prog_files = [
+                os.environ.get("PROGRAMFILES", "").lower(),
+                os.environ.get("PROGRAMFILES(X86)", "").lower(),
+            ]
+            # All-users install under Program Files -> shared C:\ProgramData\Shoebox
+            if any(pf and exe_str.startswith(pf) for pf in prog_files):
+                prog_data = Path(os.environ.get("PROGRAMDATA") or "C:\\ProgramData")
+                return prog_data / "Shoebox"
             base = Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local"))
-            return base / "CollectionsDatabase"
+            legacy = base / "CollectionsDatabase"
+            if legacy.exists():
+                return legacy
+            return base / "Shoebox"
         if sys.platform == "darwin":
-            return Path.home() / "Library" / "Application Support" / "CollectionsDatabase"
+            return Path.home() / "Library" / "Application Support" / "Shoebox"
         xdg = os.environ.get("XDG_DATA_HOME")
         base = Path(xdg) if xdg else (Path.home() / ".local" / "share")
-        return base / "CollectionsDatabase"
+        legacy = base / "CollectionsDatabase"
+        if legacy.exists():
+            return legacy
+        return base / "Shoebox"
     return Path.cwd() / "data"
 
 
