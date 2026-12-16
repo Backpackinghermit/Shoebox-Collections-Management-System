@@ -44,9 +44,9 @@
 
       <div style="margin-bottom:24px;padding:12px 14px;background:#F3F5F2;border-radius:4px;">
         <strong>Loan Period:</strong>
-        {{ loan.start_date.strftime('%B %-d, %Y') if loan.start_date else 'TBD' }}
+        {{ loan.start_date.strftime('%B %d, %Y') if loan.start_date else 'TBD' }}
         through
-        {{ loan.end_date.strftime('%B %-d, %Y') if loan.end_date else 'TBD' }}
+        {{ loan.end_date.strftime('%B %d, %Y') if loan.end_date else 'TBD' }}
       </div>
 
       <h2 style="font-size:16px;margin:0 0 10px;">Schedule of Objects ({{ object_entries|length }})</h2>

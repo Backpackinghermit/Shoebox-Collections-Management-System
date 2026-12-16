@@ -149,9 +149,9 @@
 
         <dt>Loan period</dt>
         <dd>
-          {{ loan.start_date.strftime('%b %-d, %Y') if loan.start_date else "TBD" }}
+          {{ loan.start_date.strftime('%b %d, %Y') if loan.start_date else "TBD" }}
           &nbsp;→&nbsp;
-          {{ loan.end_date.strftime('%b %-d, %Y') if loan.end_date else "TBD" }}
+          {{ loan.end_date.strftime('%b %d, %Y') if loan.end_date else "TBD" }}
         </dd>
 
         <dt>Notes</dt>
