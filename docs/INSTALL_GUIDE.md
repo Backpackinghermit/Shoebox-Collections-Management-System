@@ -1,6 +1,9 @@
 # Plain-Language Install & Operations Guide
 
-This guide is written for registrars, curators, archivists, and volunteers setting up the Collections Database at a small museum, archive, or historical society—no IT department required.
+For one click windows install, see the windows .exe in releases.
+
+
+To install directly or run on another system (Linux, Mac).
 
 ---
 
