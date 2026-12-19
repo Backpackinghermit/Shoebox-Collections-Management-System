@@ -156,7 +156,12 @@ def ensure_self_signed_cert(
     )
     cert_bytes = cert.public_bytes(serialization.Encoding.PEM)
 
-    key_path.write_bytes(key_bytes)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
+    fd = os.open(key_path, flags, 0o600)
+    with os.fdopen(fd, "wb") as fh:
+        fh.write(key_bytes)
     try:
         os.chmod(key_path, 0o600)
     except OSError:

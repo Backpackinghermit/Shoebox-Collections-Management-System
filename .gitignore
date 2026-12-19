@@ -8,6 +8,10 @@ dist/
 data/
 .staging/
 .secret_key
+.secret_key.*
+certs/
+*.pem
+*.key
 *.db
 *.db-wal
 *.db-shm

@@ -70,6 +70,20 @@ class AppConfig:
         return f"sqlite:///{self.db_path}"
 
 
+def _write_private_text(path: Path, content: str) -> None:
+    """Create/overwrite a secret file with restrictive owner-only permissions (0600) from creation."""
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
+    fd = os.open(path, flags, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(content)
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+
+
 def _load_or_create_secret(data_dir: Path) -> str:
     """Persist a random session-signing secret in the data directory."""
     env_secret = os.environ.get("COLLECTIONS_SECRET_KEY")
@@ -81,11 +95,7 @@ def _load_or_create_secret(data_dir: Path) -> str:
         if val:
             return val
     secret = secrets.token_urlsafe(48)
-    secret_file.write_text(secret, encoding="utf-8")
-    try:
-        os.chmod(secret_file, 0o600)
-    except OSError:
-        pass
+    _write_private_text(secret_file, secret)
     return secret
 
 
