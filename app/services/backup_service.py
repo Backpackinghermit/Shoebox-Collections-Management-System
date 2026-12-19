@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import os
 import shutil
 import sqlite3
 import tempfile
@@ -26,7 +27,48 @@ from app.services.setup_service import get_setting, is_setup_completed, set_sett
 
 BACKUP_FORMAT_NAME = "collections-database-backup"
 BACKUP_FORMAT_VERSION = 1
-MAX_RESTORE_UNCOMPRESSED_BYTES = 8 * 1024 * 1024 * 1024  # 8 GiB zip-bomb guard
+def _resolve_max_restore_bytes() -> int:
+    """Resolve the restore uncompressed-size safety ceiling (default 256 GiB)."""
+    raw = os.environ.get("COLLECTIONS_MAX_RESTORE_GIB", "").strip()
+    if raw:
+        try:
+            gib = max(1, int(raw))
+            return gib * 1024 * 1024 * 1024
+        except ValueError:
+            pass
+    return 256 * 1024 * 1024 * 1024  # 256 GiB default zip-bomb ceiling
+
+
+MAX_RESTORE_UNCOMPRESSED_BYTES = _resolve_max_restore_bytes()
+RESTORE_DISK_MARGIN_BYTES = 64 * 1024 * 1024  # 64 MiB free-space safety buffer
+_PRECOMPRESSED_EXTENSIONS = frozenset(
+    {
+        ".jpg",
+        ".jpeg",
+        ".png",
+        ".webp",
+        ".gif",
+        ".heic",
+        ".heif",
+        ".pdf",
+        ".zip",
+        ".docx",
+        ".xlsx",
+        ".pptx",
+        ".mp4",
+        ".mov",
+        ".m4v",
+        ".avi",
+        ".mp3",
+        ".m4a",
+        ".flac",
+        ".gz",
+        ".bz2",
+        ".xz",
+        ".7z",
+    }
+)
+_COPY_CHUNK_BYTES = 1024 * 1024  # 1 MiB
 REQUIRED_CORE_TABLES = {"app_settings", "users", "objects", "alembic_version"}
 
 _BACKUP_LOCK = threading.Lock()
@@ -116,6 +158,13 @@ def _collect_media_files(media_dir: Path) -> list[tuple[Path, str]]:
     return items
 
 
+def ensure_staging_parent(config: AppConfig) -> Path:
+    """Return a hidden staging directory on the same filesystem as data_dir (avoids small tmpfs /tmp)."""
+    staging_root = config.data_dir / ".staging"
+    staging_root.mkdir(parents=True, exist_ok=True)
+    return staging_root
+
+
 def _build_backup_zip_file(
     config: AppConfig,
     dest_zip_path: Path,
@@ -125,7 +174,8 @@ def _build_backup_zip_file(
     now: datetime,
 ) -> dict[str, Any]:
     """Build a complete backup ZIP archive (collections.db + media/ + manifest.json) at dest_zip_path."""
-    with tempfile.TemporaryDirectory(prefix="collections_bkp_") as tmp_dir_str:
+    staging_root = ensure_staging_parent(config)
+    with tempfile.TemporaryDirectory(prefix="collections_bkp_", dir=staging_root) as tmp_dir_str:
         tmp_dir = Path(tmp_dir_str)
         snap_db = tmp_dir / "collections.db"
         _create_sqlite_snapshot(config.db_path, snap_db)
@@ -165,11 +215,18 @@ def _build_backup_zip_file(
         dest_zip_path.parent.mkdir(parents=True, exist_ok=True)
         tmp_zip = dest_zip_path.with_suffix(".zip.tmp")
         try:
-            with zipfile.ZipFile(tmp_zip, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
+            with zipfile.ZipFile(
+                tmp_zip, mode="w", compression=zipfile.ZIP_DEFLATED, allowZip64=True
+            ) as zf:
                 zf.writestr("manifest.json", json.dumps(manifest, indent=2))
                 zf.write(snap_db, arcname="collections.db")
                 for abs_path, arc_name in media_entries:
-                    zf.write(abs_path, arcname=arc_name)
+                    compress = (
+                        zipfile.ZIP_STORED
+                        if abs_path.suffix.lower() in _PRECOMPRESSED_EXTENSIONS
+                        else zipfile.ZIP_DEFLATED
+                    )
+                    zf.write(abs_path, arcname=arc_name, compress_type=compress)
             tmp_zip.replace(dest_zip_path)
         finally:
             if tmp_zip.exists():
@@ -262,22 +319,27 @@ def prune_old_backups(backup_dir: Path, retention_count: int) -> list[Path]:
     return removed
 
 
-def create_downloadable_backup(
+def create_backup_file_for_download(
     db: Session,
     config: AppConfig,
     *,
     user: User | None,
     now: datetime | None = None,
-) -> tuple[bytes, BackupResult]:
-    """Build a consistent one-button downloadable backup ZIP archive in memory/temp and return bytes."""
+) -> tuple[Path, Path, BackupResult]:
+    """Build a consistent downloadable backup ZIP archive on disk for streaming delivery.
+
+    Returns (temp_dir, archive_path, result). Caller must remove temp_dir after sending the response.
+    """
     ts = now or utcnow()
     institution_name = get_setting(db, "institution_name", "Collections")
     stamp = ts.astimezone(timezone.utc).strftime("%Y%m%d_%H%M%S")
     filename = f"collections_backup_{stamp}.zip"
 
-    with _BACKUP_LOCK:
-        with tempfile.TemporaryDirectory(prefix="collections_dl_") as tmp_dir_str:
-            out_zip = Path(tmp_dir_str) / filename
+    staging_root = ensure_staging_parent(config)
+    tmp_dir = Path(tempfile.mkdtemp(prefix="collections_dl_", dir=staging_root))
+    out_zip = tmp_dir / filename
+    try:
+        with _BACKUP_LOCK:
             manifest = _build_backup_zip_file(
                 config,
                 out_zip,
@@ -285,24 +347,50 @@ def create_downloadable_backup(
                 trigger="manual_download",
                 now=ts,
             )
-            payload = out_zip.read_bytes()
-
-        label = _record_backup_metadata(
-            db,
-            now=ts,
-            filename=filename,
-            trigger="manual download",
-            user=user,
-            update_auto_timestamp=False,
-        )
+            size_bytes = out_zip.stat().st_size
+            label = _record_backup_metadata(
+                db,
+                now=ts,
+                filename=filename,
+                trigger="manual download",
+                user=user,
+                update_auto_timestamp=False,
+            )
+    except Exception:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+        raise
 
     result = BackupResult(
-        archive_path=None,
+        archive_path=out_zip,
         filename=filename,
-        size_bytes=len(payload),
+        size_bytes=size_bytes,
         created_at_iso=ts.astimezone(timezone.utc).isoformat(),
         created_at_label=label,
         manifest=manifest,
+    )
+    return tmp_dir, out_zip, result
+
+
+def create_downloadable_backup(
+    db: Session,
+    config: AppConfig,
+    *,
+    user: User | None,
+    now: datetime | None = None,
+) -> tuple[bytes, BackupResult]:
+    """Build a consistent one-button downloadable backup ZIP archive and return bytes."""
+    tmp_dir, out_zip, res = create_backup_file_for_download(db, config, user=user, now=now)
+    try:
+        payload = out_zip.read_bytes()
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+    result = BackupResult(
+        archive_path=None,
+        filename=res.filename,
+        size_bytes=len(payload),
+        created_at_iso=res.created_at_iso,
+        created_at_label=res.created_at_label,
+        manifest=res.manifest,
     )
     return payload, result
 
@@ -485,16 +573,27 @@ class BackupScheduler:
                 break
 
 
-def _validate_and_stage_backup_zip(raw_bytes: bytes, staging_dir: Path) -> dict[str, Any]:
+def _validate_and_stage_backup_zip(
+    raw_bytes: bytes | None,
+    staging_dir: Path,
+    *,
+    archive_path: Path | None = None,
+) -> dict[str, Any]:
     """Extract and strictly verify a backup ZIP archive inside `staging_dir`.
 
-    Raises ValueError on any corruption, missing file, checksum mismatch, or unsafe path.
+    Raises ValueError on any corruption, missing file, checksum mismatch, insufficient disk space, or unsafe path.
     """
-    if not raw_bytes:
-        raise ValueError("Uploaded backup file is empty.")
+    if archive_path is not None:
+        if not archive_path.is_file() or archive_path.stat().st_size == 0:
+            raise ValueError("Uploaded backup file is empty.")
+        zip_source: Path | io.BytesIO = archive_path
+    else:
+        if not raw_bytes:
+            raise ValueError("Uploaded backup file is empty.")
+        zip_source = io.BytesIO(raw_bytes)
 
     try:
-        zf = zipfile.ZipFile(io.BytesIO(raw_bytes), mode="r")
+        zf = zipfile.ZipFile(zip_source, mode="r")
     except zipfile.BadZipFile as exc:
         raise ValueError("The uploaded file is not a valid ZIP archive.") from exc
 
@@ -517,11 +616,24 @@ def _validate_and_stage_backup_zip(raw_bytes: bytes, staging_dir: Path) -> dict[
 
             total_uncompressed += info.file_size
             if total_uncompressed > MAX_RESTORE_UNCOMPRESSED_BYTES:
-                raise ValueError("Backup archive exceeds maximum allowed uncompressed size.")
+                limit_gib = MAX_RESTORE_UNCOMPRESSED_BYTES / (1024**3)
+                raise ValueError(
+                    f"Backup archive exceeds the configured {limit_gib:.0f} GiB safety limit "
+                    "(set COLLECTIONS_MAX_RESTORE_GIB to raise it)."
+                )
             names.add(member_name)
 
         if "manifest.json" not in names or "collections.db" not in names:
             raise ValueError("Invalid backup archive: missing manifest.json or collections.db.")
+
+        free_bytes = shutil.disk_usage(staging_dir).free
+        if total_uncompressed + RESTORE_DISK_MARGIN_BYTES > free_bytes:
+            need_gb = (total_uncompressed + RESTORE_DISK_MARGIN_BYTES) / (1024**3)
+            avail_gb = free_bytes / (1024**3)
+            raise ValueError(
+                f"Not enough free disk space to stage this backup "
+                f"(needs ~{need_gb:.2f} GiB, {avail_gb:.2f} GiB available)."
+            )
 
         try:
             manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
@@ -535,11 +647,12 @@ def _validate_and_stage_backup_zip(raw_bytes: bytes, staging_dir: Path) -> dict[
         ):
             raise ValueError("Unsupported backup manifest format or version.")
 
-        # Extract database and media files safely into staging_dir
+        # Extract database and media files safely into staging_dir (counting actual written bytes)
         staged_media = staging_dir / "media"
         for subdir in ("images", "thumbs", "docs"):
             (staged_media / subdir).mkdir(parents=True, exist_ok=True)
 
+        extracted_total = 0
         for info in infos:
             if not info.filename or info.filename.endswith("/"):
                 continue
@@ -548,7 +661,18 @@ def _validate_and_stage_backup_zip(raw_bytes: bytes, staging_dir: Path) -> dict[
                 raise ValueError(f"Path traversal detected for '{info.filename}'.")
             target.parent.mkdir(parents=True, exist_ok=True)
             with zf.open(info, "r") as src_fh, target.open("wb") as dst_fh:
-                shutil.copyfileobj(src_fh, dst_fh)
+                while True:
+                    chunk = src_fh.read(_COPY_CHUNK_BYTES)
+                    if not chunk:
+                        break
+                    extracted_total += len(chunk)
+                    if extracted_total > MAX_RESTORE_UNCOMPRESSED_BYTES:
+                        limit_gib = MAX_RESTORE_UNCOMPRESSED_BYTES / (1024**3)
+                        raise ValueError(
+                            f"Backup archive exceeds the configured {limit_gib:.0f} GiB safety limit "
+                            "(set COLLECTIONS_MAX_RESTORE_GIB to raise it)."
+                        )
+                    dst_fh.write(chunk)
 
     staged_db = staging_dir / "collections.db"
     expected_db_info = manifest.get("database") or {}
@@ -595,7 +719,8 @@ def _validate_and_stage_backup_zip(raw_bytes: bytes, staging_dir: Path) -> dict[
 
 def restore_from_backup_archive(
     *,
-    raw_bytes: bytes,
+    raw_bytes: bytes | None = None,
+    archive_path: Path | None = None,
     archive_filename: str,
     config: AppConfig,
     engine: Engine,
@@ -605,10 +730,11 @@ def restore_from_backup_archive(
 ) -> RestoreResult:
     """Validate a backup ZIP, create a pre-restore safety backup, and restore DB + media atomically."""
     ts = utcnow()
+    staging_root = ensure_staging_parent(config)
 
-    with tempfile.TemporaryDirectory(prefix="collections_restore_") as tmp_dir_str:
+    with tempfile.TemporaryDirectory(prefix="collections_restore_", dir=staging_root) as tmp_dir_str:
         staging_dir = Path(tmp_dir_str)
-        manifest = _validate_and_stage_backup_zip(raw_bytes, staging_dir)
+        manifest = _validate_and_stage_backup_zip(raw_bytes, staging_dir, archive_path=archive_path)
 
         # 1. Create pre-restore safety backup before modifying live data
         safety_filename: str | None = None
@@ -788,10 +914,48 @@ def pick_native_directory(
             start_dir = str(candidate.resolve())
 
     try:
+        if sys.platform == "win32":
+            # Use PowerShell + WinForms FolderBrowserDialog so it works reliably
+            # both from source AND inside a PyInstaller-frozen Shoebox.exe bundle.
+            ps_exe = shutil.which("powershell.exe") or shutil.which("powershell") or shutil.which("pwsh")
+            if ps_exe:
+                ps_script = (
+                    "Add-Type -AssemblyName System.Windows.Forms; "
+                    "$owner = New-Object System.Windows.Forms.Form -Property @{ TopMost = $true }; "
+                    "$dlg = New-Object System.Windows.Forms.FolderBrowserDialog; "
+                    "$dlg.Description = $env:SHOEBOX_PICK_TITLE; "
+                    "$dlg.ShowNewFolderButton = $true; "
+                    "if ($env:SHOEBOX_PICK_DIR -and (Test-Path -LiteralPath $env:SHOEBOX_PICK_DIR)) { "
+                    "  $dlg.SelectedPath = $env:SHOEBOX_PICK_DIR "
+                    "}; "
+                    "$res = $dlg.ShowDialog($owner); "
+                    "$owner.Dispose(); "
+                    "if ($res -eq [System.Windows.Forms.DialogResult]::OK -and $dlg.SelectedPath) { "
+                    "  [Console]::Out.WriteLine($dlg.SelectedPath) "
+                    "}"
+                )
+                child_env = os.environ.copy()
+                child_env["SHOEBOX_PICK_TITLE"] = title
+                child_env["SHOEBOX_PICK_DIR"] = start_dir
+                creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+                proc = subprocess.run(
+                    [ps_exe, "-NoProfile", "-STA", "-Command", ps_script],
+                    capture_output=True,
+                    text=True,
+                    env=child_env,
+                    creationflags=creationflags,
+                    timeout=300,
+                )
+                if proc.returncode == 0:
+                    chosen = proc.stdout.strip()
+                    if chosen:
+                        return {"supported": True, "cancelled": False, "path": chosen}
+                    return {"supported": True, "cancelled": True, "path": None}
+
         if sys.platform == "darwin":
-            safe_title = title.replace('"', '\\"')
+            safe_title = title.replace("\\", "\\\\").replace('"', '\\"')
             if start_dir:
-                safe_start = start_dir.replace('"', '\\"')
+                safe_start = start_dir.replace("\\", "\\\\").replace('"', '\\"')
                 script = (
                     f'POSIX path of (choose folder with prompt "{safe_title}" '
                     f'default location POSIX file "{safe_start}")'
@@ -814,7 +978,7 @@ def pick_native_directory(
 
             zenity = shutil.which("zenity")
             if zenity:
-                cmd = [zenity, "--file-selection", "--directory", f"--title={title}"]
+                cmd = [zenity, "--file-selection", "--directory", "--modal", f"--title={title}"]
                 if start_dir:
                     cmd.append(f"--filename={start_dir.rstrip('/')}/")
                 proc = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
@@ -832,29 +996,34 @@ def pick_native_directory(
                 if proc.returncode == 1:
                     return {"supported": True, "cancelled": True, "path": None}
 
-        # Windows (or Linux fallback if zenity/kdialog unavailable): isolated tkinter subprocess
-        tk_code = (
-            "import sys, tkinter as tk\n"
-            "from tkinter import filedialog\n"
-            "root = tk.Tk()\n"
-            "root.withdraw()\n"
-            "root.attributes('-topmost', True)\n"
-            "chosen = filedialog.askdirectory(title=sys.argv[1], initialdir=sys.argv[2] or None)\n"
-            "root.destroy()\n"
-            "if chosen:\n"
-            "    print(chosen)\n"
-        )
-        proc = subprocess.run(
-            [sys.executable, "-c", tk_code, title, start_dir],
-            capture_output=True,
-            text=True,
-            timeout=300,
-        )
-        if proc.returncode == 0:
-            chosen = proc.stdout.strip()
-            if chosen:
-                return {"supported": True, "cancelled": False, "path": chosen}
-            return {"supported": True, "cancelled": True, "path": None}
+        # Non-frozen fallback (e.g. source install without zenity/kdialog): isolated tkinter subprocess.
+        # Never invoke sys.executable when PyInstaller-frozen, or it relaunches Shoebox.exe.
+        py_exe = None if getattr(sys, "frozen", False) else sys.executable
+        if py_exe is None and sys.platform.startswith("linux"):
+            py_exe = shutil.which("python3")
+        if py_exe:
+            tk_code = (
+                "import sys, tkinter as tk\n"
+                "from tkinter import filedialog\n"
+                "root = tk.Tk()\n"
+                "root.withdraw()\n"
+                "root.attributes('-topmost', True)\n"
+                "chosen = filedialog.askdirectory(title=sys.argv[1], initialdir=sys.argv[2] or None)\n"
+                "root.destroy()\n"
+                "if chosen:\n"
+                "    print(chosen)\n"
+            )
+            proc = subprocess.run(
+                [py_exe, "-c", tk_code, title, start_dir],
+                capture_output=True,
+                text=True,
+                timeout=300,
+            )
+            if proc.returncode == 0:
+                chosen = proc.stdout.strip()
+                if chosen:
+                    return {"supported": True, "cancelled": False, "path": chosen}
+                return {"supported": True, "cancelled": True, "path": None}
     except (OSError, subprocess.SubprocessError):
         pass
 

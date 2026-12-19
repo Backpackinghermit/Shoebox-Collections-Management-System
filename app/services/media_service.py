@@ -17,7 +17,7 @@ from app.config import AppConfig
 from app.models import CollectionObject, ObjectDocument, ObjectImage, User
 from app.services.audit_service import log_audit_event
 
-MAX_IMAGE_BYTES = 25 * 1024 * 1024  # 25 MB
+MAX_IMAGE_BYTES = 100 * 1024 * 1024  # 100 MB
 MAX_DOC_BYTES = 50 * 1024 * 1024  # 50 MB
 THUMB_SIZE = (240, 240)
 
@@ -46,7 +46,7 @@ def add_object_image(
     if not data_bytes:
         raise ValueError("Uploaded image file is empty.")
     if len(data_bytes) > MAX_IMAGE_BYTES:
-        raise ValueError("Image exceeds the 25 MB upload limit.")
+        raise ValueError("Image exceeds the 100 MB upload limit.")
 
     try:
         with Image.open(io.BytesIO(data_bytes)) as raw_img:

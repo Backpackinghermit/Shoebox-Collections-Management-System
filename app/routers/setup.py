@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy.orm import Session
 
+from app.modules import OPTIONAL_MODULES
 from app.security import create_user_session, get_db
 from app.services.backup_service import browse_host_directories, pick_native_directory
 from app.services.network_service import get_network_panel_context
@@ -51,6 +52,7 @@ def setup_page(request: Request, db: Session = Depends(get_db)):
             "error": None,
             "form": {},
             "default_backup_dir": str(request.app.state.config.backups_dir),
+            "optional_modules": list(OPTIONAL_MODULES.values()),
             "network_info": get_network_panel_context(db, request.app.state.config),
         },
     )
@@ -65,6 +67,8 @@ def setup_submit(
     admin_password: str = Form(...),
     enable_exhibitions: str | None = Form(None),
     enable_loans: str | None = Form(None),
+    enable_accessions: str | None = Form(None),
+    enable_condition_reports: str | None = Form(None),
     backup_frequency: str = Form("daily"),
     backup_dir: str | None = Form(None),
     start_action: str = Form("empty"),
@@ -84,8 +88,18 @@ def setup_submit(
                     "institution_name": institution_name,
                     "admin_username": admin_username,
                     "admin_display_name": admin_display_name,
+                    "backup_dir": (backup_dir or "").strip(),
+                    "backup_frequency": backup_frequency,
+                    "start_action": start_action,
+                    "enabled_modules": {
+                        "exhibitions": enable_exhibitions == "true",
+                        "loans": enable_loans == "true",
+                        "accessions": enable_accessions == "true",
+                        "condition_reports": enable_condition_reports == "true",
+                    },
                 },
                 "default_backup_dir": str(request.app.state.config.backups_dir),
+                "optional_modules": list(OPTIONAL_MODULES.values()),
                 "network_info": get_network_panel_context(db, request.app.state.config),
             },
             status_code=400,
@@ -101,6 +115,8 @@ def setup_submit(
         admin_password=admin_password,
         enable_exhibitions=enable_exhibitions == "true",
         enable_loans=enable_loans == "true",
+        enable_accessions=enable_accessions == "true",
+        enable_condition_reports=enable_condition_reports == "true",
         backup_frequency=backup_frequency,
         backup_dir=(backup_dir or "").strip() or None,
     )

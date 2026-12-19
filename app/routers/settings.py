@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import re
+import shutil
+import tempfile
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
+from starlette.background import BackgroundTask
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -17,8 +21,9 @@ from app.security import create_user_session, get_db, require_admin
 from app.services.audit_service import log_audit_event
 from app.services.backup_service import (
     browse_host_directories,
+    create_backup_file_for_download,
     create_backup_to_folder,
-    create_downloadable_backup,
+    ensure_staging_parent,
     list_folder_backups,
     pick_native_directory,
     resolve_configured_backup_dir,
@@ -611,11 +616,14 @@ def download_one_click_backup_route(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_admin),
 ):
-    payload, res = create_downloadable_backup(db, request.app.state.config, user=current_user)
-    return Response(
-        content=payload,
+    tmp_dir, zip_path, res = create_backup_file_for_download(
+        db, request.app.state.config, user=current_user
+    )
+    return FileResponse(
+        path=str(zip_path),
         media_type="application/zip",
-        headers={"Content-Disposition": f'attachment; filename="{res.filename}"'},
+        filename=res.filename,
+        background=BackgroundTask(shutil.rmtree, str(tmp_dir), True),
     )
 
 
@@ -638,6 +646,61 @@ def run_folder_backup_now_route(
     return RedirectResponse(url="/settings/backup?msg=folder_backup_done", status_code=303)
 
 
+def _resolve_saved_backup_file(db: Session, config, filename: str) -> Path:
+    """Safely resolve a backup archive filename inside the configured backup folder or default backups_dir."""
+    if not _SAFE_BACKUP_FILENAME_RE.fullmatch(filename or ""):
+        raise HTTPException(status_code=404, detail="Backup file not found.")
+
+    backup_dir = resolve_configured_backup_dir(db, config)
+    candidate = (backup_dir / filename).resolve()
+    if candidate.parent == backup_dir.resolve() and candidate.is_file():
+        return candidate
+    alt = (config.backups_dir / filename).resolve()
+    if alt.parent == config.backups_dir.resolve() and alt.is_file():
+        return alt
+    raise HTTPException(status_code=404, detail="Backup file not found.")
+
+
+def _finalize_restore_response(
+    request: Request,
+    config,
+    session_factory,
+    actor_username: str,
+):
+    """Re-issue an admin session cookie after restore (or redirect to /login if account absent)."""
+    with session_factory() as post_db:
+        restored_admin = post_db.execute(
+            select(User).where(
+                User.username == actor_username,
+                User.role == "admin",
+                User.is_active.is_(True),
+            )
+        ).scalar_one_or_none()
+        if restored_admin is None:
+            response = RedirectResponse(url="/login", status_code=303)
+            response.delete_cookie(config.session_cookie_name)
+            return response
+
+        new_token = create_user_session(
+            post_db,
+            restored_admin,
+            max_age_seconds=config.session_max_age_seconds,
+            ip_address=request.client.host if request.client else None,
+            user_agent=request.headers.get("user-agent"),
+        )
+
+    response = RedirectResponse(url="/settings/backup?msg=restored", status_code=303)
+    response.set_cookie(
+        key=config.session_cookie_name,
+        value=new_token,
+        max_age=config.session_max_age_seconds,
+        httponly=True,
+        samesite="lax",
+        secure=request.url.scheme == "https",
+    )
+    return response
+
+
 @router.get("/settings/backup/files/{filename}")
 def download_saved_folder_backup_route(
     request: Request,
@@ -645,24 +708,52 @@ def download_saved_folder_backup_route(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_admin),
 ):
-    if not _SAFE_BACKUP_FILENAME_RE.fullmatch(filename or ""):
-        raise HTTPException(status_code=404, detail="Backup file not found.")
-
-    config = request.app.state.config
-    backup_dir = resolve_configured_backup_dir(db, config)
-    candidate = (backup_dir / filename).resolve()
-    if candidate.parent != backup_dir.resolve() or not candidate.is_file():
-        alt = (config.backups_dir / filename).resolve()
-        if alt.parent == config.backups_dir.resolve() and alt.is_file():
-            candidate = alt
-        else:
-            raise HTTPException(status_code=404, detail="Backup file not found.")
-
+    candidate = _resolve_saved_backup_file(db, request.app.state.config, filename)
     return FileResponse(
         path=str(candidate),
         media_type="application/zip",
         filename=filename,
     )
+
+
+@router.post("/settings/backup/files/{filename}/restore")
+def restore_saved_folder_backup_route(
+    request: Request,
+    filename: str,
+    confirm_text: str = Form(""),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_admin),
+):
+    if (confirm_text or "").strip() != "RESTORE":
+        return RedirectResponse(
+            url="/settings/backup?err=Please+type+RESTORE+exactly+to+confirm+restoring+from+backup.",
+            status_code=303,
+        )
+
+    config = request.app.state.config
+    candidate = _resolve_saved_backup_file(db, config, filename)
+    actor_username = current_user.username
+    engine = request.app.state.engine
+    session_factory = request.app.state.session_factory
+    run_migrations_fn = request.app.state.run_migrations
+
+    # Close the request-scoped DB session before overwriting live SQLite pages
+    db.close()
+
+    try:
+        restore_from_backup_archive(
+            archive_path=candidate,
+            archive_filename=filename,
+            config=config,
+            engine=engine,
+            session_factory=session_factory,
+            run_migrations_fn=run_migrations_fn,
+            actor_username=actor_username,
+        )
+    except ValueError as exc:
+        return _redirect_with_error("/settings/backup", exc)
+
+    return _finalize_restore_response(request, config, session_factory, actor_username)
 
 
 @router.post("/settings/backup/schedule")
@@ -702,7 +793,6 @@ async def restore_backup_archive_route(
             status_code=303,
         )
 
-    raw_bytes = await file.read()
     actor_username = current_user.username
     archive_name = file.filename or "uploaded_backup.zip"
     config = request.app.state.config
@@ -710,12 +800,28 @@ async def restore_backup_archive_route(
     session_factory = request.app.state.session_factory
     run_migrations_fn = request.app.state.run_migrations
 
-    # Close the request-scoped DB session before overwriting live SQLite pages
-    db.close()
+    # Stream uploaded archive directly to disk on data_dir's filesystem (no RAM buffering)
+    staging_root = ensure_staging_parent(config)
+    upload_tmp_dir = Path(tempfile.mkdtemp(prefix="collections_upload_", dir=staging_root))
+    upload_zip_path = upload_tmp_dir / "upload.zip"
 
     try:
+        total_written = 0
+        with upload_zip_path.open("wb") as out_fh:
+            while True:
+                chunk = await file.read(1024 * 1024)
+                if not chunk:
+                    break
+                out_fh.write(chunk)
+                total_written += len(chunk)
+        if total_written == 0:
+            raise ValueError("Uploaded backup file is empty.")
+
+        # Close the request-scoped DB session before overwriting live SQLite pages
+        db.close()
+
         restore_from_backup_archive(
-            raw_bytes=raw_bytes,
+            archive_path=upload_zip_path,
             archive_filename=archive_name,
             config=config,
             engine=engine,
@@ -725,36 +831,7 @@ async def restore_backup_archive_route(
         )
     except ValueError as exc:
         return _redirect_with_error("/settings/backup", exc)
+    finally:
+        shutil.rmtree(upload_tmp_dir, ignore_errors=True)
 
-    # Re-issue a fresh session cookie if the restoring admin exists and is active in the restored DB
-    with session_factory() as post_db:
-        restored_admin = post_db.execute(
-            select(User).where(
-                User.username == actor_username,
-                User.role == "admin",
-                User.is_active.is_(True),
-            )
-        ).scalar_one_or_none()
-        if restored_admin is None:
-            response = RedirectResponse(url="/login", status_code=303)
-            response.delete_cookie(config.session_cookie_name)
-            return response
-
-        new_token = create_user_session(
-            post_db,
-            restored_admin,
-            max_age_seconds=config.session_max_age_seconds,
-            ip_address=request.client.host if request.client else None,
-            user_agent=request.headers.get("user-agent"),
-        )
-
-    response = RedirectResponse(url="/settings/backup?msg=restored", status_code=303)
-    response.set_cookie(
-        key=config.session_cookie_name,
-        value=new_token,
-        max_age=config.session_max_age_seconds,
-        httponly=True,
-        samesite="lax",
-        secure=request.url.scheme == "https",
-    )
-    return response
+    return _finalize_restore_response(request, config, session_factory, actor_username)

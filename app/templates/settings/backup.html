@@ -89,7 +89,7 @@
                   value="{{ backup_dir }}"
                   style="font-size:13px;flex:1;"
                 >
-                <button type="button" class="btn" {% if demo_mode %}disabled{% else %}onclick="openFolderPicker('/settings/fs/browse', 'bkp_dir')"{% endif %}>Browse…</button>
+                <button type="button" class="btn" {% if demo_mode %}disabled{% else %}onclick="openFolderPicker('/settings/fs/browse', 'bkp_dir', this)"{% endif %}>Browse…</button>
               </div>
               <div class="form-help">Choose a local folder or a plugged-in USB / external drive. Older automatic backups beyond the retention limit are pruned automatically.</div>
             </div>
@@ -112,7 +112,7 @@
                 <th>Type</th>
                 <th>Created</th>
                 <th>Size</th>
-                <th style="text-align:right;">Download</th>
+                <th style="text-align:right;">Actions</th>
               </tr>
             </thead>
             <tbody>
@@ -128,14 +128,22 @@
                 </td>
                 <td class="mono" style="font-size:13px;color:var(--text-secondary);">{{ bkp.modified_label }}</td>
                 <td class="mono" style="font-size:13px;">
-                  {% if bkp.size_bytes >= 1048576 %}
+                  {% if bkp.size_bytes >= 1073741824 %}
+                  {{ "%.2f"|format(bkp.size_bytes / 1073741824.0) }} GB
+                  {% elif bkp.size_bytes >= 1048576 %}
                   {{ "%.2f"|format(bkp.size_bytes / 1048576.0) }} MB
                   {% else %}
                   {{ "%.1f"|format(bkp.size_bytes / 1024.0) }} KB
                   {% endif %}
                 </td>
-                <td style="text-align:right;">
+                <td style="text-align:right;white-space:nowrap;">
                   <a href="/settings/backup/files/{{ bkp.filename }}" class="btn btn-sm">Download</a>
+                  <button
+                    type="button"
+                    class="btn btn-sm btn-danger"
+                    data-filename="{{ bkp.filename }}"
+                    {% if demo_mode %}disabled{% else %}onclick="openFolderRestoreModal(this.dataset.filename)"{% endif %}
+                  >Restore</button>
                 </td>
               </tr>
               {% endfor %}
@@ -156,7 +164,9 @@
         </summary>
         <div style="margin-top:14px;">
           <p style="margin:0 0 12px;color:var(--text-secondary);font-size:14px;">
-            Restoring replaces your current collection database and media files with the contents of a backup <span class="mono">.zip</span> archive. Before anything is replaced, the system automatically:
+            Restoring replaces your current collection database and media files with the contents of a backup <span class="mono">.zip</span> archive.
+            <strong>For large archives (or backups already on this computer or a plugged-in USB drive), click Restore directly in the “Archives in backup folder” table above</strong> to avoid uploading through your browser.
+            Before anything is replaced, the system automatically:
           </p>
           <ol style="margin:0 0 16px;padding-left:20px;font-size:13px;color:var(--text-secondary);display:flex;flex-direction:column;gap:4px;">
             <li>Verifies <span class="mono">manifest.json</span>, every file’s SHA-256 checksum, and SQLite <span class="mono">PRAGMA integrity_check</span>.</li>
@@ -193,6 +203,38 @@
   </main>
 </div>
 
+{# Confirm Restore From Saved Backup Folder Modal #}
+<dialog id="folder-restore-dialog" class="modal-dialog" aria-labelledby="folder-restore-title" style="max-width:520px;">
+  <form id="folder-restore-form" method="post" action="">
+    <div class="modal-header">
+      <h2 id="folder-restore-title">Restore from backup folder</h2>
+      <button type="button" class="btn btn-sm" onclick="document.getElementById('folder-restore-dialog').close()">Close</button>
+    </div>
+    <div class="modal-body" style="display:flex;flex-direction:column;gap:12px;">
+      <p style="margin:0;color:var(--text-secondary);font-size:14px;">
+        Restore directly from <strong id="folder-restore-filename" class="mono"></strong>?
+        Your current database and media will be saved in a pre-restore safety snapshot before anything is replaced.
+      </p>
+      <div class="form-group" style="margin:0;">
+        <label for="folder_restore_confirm_input">Type <span class="mono">RESTORE</span> to confirm *</label>
+        <input
+          id="folder_restore_confirm_input"
+          type="text"
+          name="confirm_text"
+          class="form-control mono"
+          required
+          autocomplete="off"
+          placeholder="RESTORE"
+        >
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button type="button" class="btn" onclick="document.getElementById('folder-restore-dialog').close()">Cancel</button>
+      <button type="submit" class="btn btn-danger">Validate &amp; restore backup</button>
+    </div>
+  </form>
+</dialog>
+
 {# Server-Side Folder Picker Modal for External Drives & Local Folders #}
 <dialog id="folder-picker-dialog" class="modal-dialog" aria-labelledby="folder-picker-title" style="max-width:580px;">
   <div class="modal-header">
@@ -219,7 +261,19 @@
   let _fpCurrent = "";
   let _fpParent = null;
 
-  function openFolderPicker(endpoint, inputId) {
+  function openFolderRestoreModal(filename) {
+    const dlg = document.getElementById("folder-restore-dialog");
+    const form = document.getElementById("folder-restore-form");
+    const nameEl = document.getElementById("folder-restore-filename");
+    const confirmInput = document.getElementById("folder_restore_confirm_input");
+    form.action = "/settings/backup/files/" + encodeURIComponent(filename) + "/restore";
+    nameEl.textContent = filename;
+    confirmInput.value = "";
+    dlg.showModal();
+    confirmInput.focus();
+  }
+
+  function openFolderPicker(endpoint, inputId, btn) {
     _fpEndpoint = endpoint;
     _fpTargetInputId = inputId;
     const inp = document.getElementById(inputId);
@@ -228,8 +282,17 @@
     const body = new URLSearchParams();
     if (startPath) body.set("path", startPath);
 
+    const origText = btn ? btn.textContent : "";
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "Opening…";
+    }
+
     fetch(pickEndpoint, { method: "POST", body: body, credentials: "same-origin" })
-      .then(function (r) { return r.json(); })
+      .then(function (r) {
+        if (!r.ok) throw new Error("Picker unavailable");
+        return r.json();
+      })
       .then(function (data) {
         if (data && data.supported) {
           if (!data.cancelled && data.path && inp) {
@@ -243,13 +306,23 @@
       .catch(function () {
         document.getElementById("folder-picker-dialog").showModal();
         fpLoad(startPath);
+      })
+      .finally(function () {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = origText;
+        }
       });
   }
 
   function fpLoad(path) {
+    const listEl = document.getElementById("fp-dir-list");
     const url = _fpEndpoint + (path ? ("?path=" + encodeURIComponent(path)) : "");
     fetch(url, { credentials: "same-origin" })
-      .then(function (r) { return r.json(); })
+      .then(function (r) {
+        if (!r.ok) throw new Error("Failed to list folders");
+        return r.json();
+      })
       .then(function (data) {
         _fpCurrent = data.current_path || "";
         _fpParent = data.parent_path || null;
@@ -267,7 +340,6 @@
           rootsEl.appendChild(btn);
         });
 
-        const listEl = document.getElementById("fp-dir-list");
         listEl.innerHTML = "";
         const dirs = data.directories || [];
         if (!dirs.length) {
@@ -284,6 +356,9 @@
           row.onclick = function () { fpLoad(d.path); };
           listEl.appendChild(row);
         });
+      })
+      .catch(function () {
+        listEl.innerHTML = '<div style="padding:14px;color:var(--text-secondary);font-size:13px;">Could not load folders. You can type or paste a folder path directly into the box.</div>';
       });
   }
 

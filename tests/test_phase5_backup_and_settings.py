@@ -597,6 +597,68 @@ def test_backup_page_renders_folder_picker_dialog(client: TestClient) -> None:
     resp = client.get("/settings/backup")
     assert resp.status_code == 200
     assert 'id="folder-picker-dialog"' in resp.text
+    assert 'id="folder-restore-dialog"' in resp.text
     assert "function openFolderPicker" in resp.text
+    assert "function openFolderRestoreModal" in resp.text
     assert "/settings/fs/browse" in resp.text
+
+
+def test_restore_directly_from_saved_folder_backup(client: TestClient, app_instance) -> None:
+    _bootstrap(client)
+
+    # Create an object, then trigger a backup to the backup folder
+    r_obj = client.post(
+        "/objects/new",
+        data={"accession_number": "2026.900.1", "title": "Folder Restore Vase", "status": "In storage"},
+        follow_redirects=False,
+    )
+    assert r_obj.status_code == 303
+    obj_id = int(r_obj.headers["location"].split("?")[0].rstrip("/").split("/")[-1])
+
+    r_bkp = client.post("/settings/backup/run-folder", follow_redirects=False)
+    assert r_bkp.status_code == 303
+
+    backups = sorted(app_instance.state.config.backups_dir.glob("collections_backup_*.zip"))
+    assert backups
+    bkp_name = backups[-1].name
+
+    # Verify the Backup page renders a direct Restore button for the saved archive
+    page = client.get("/settings/backup")
+    assert page.status_code == 200
+    assert f'data-filename="{bkp_name}"' in page.text
+
+    # Delete the object after the backup
+    with app_instance.state.session_factory() as db:
+        from app.models import CollectionObject
+
+        obj = db.get(CollectionObject, obj_id)
+        assert obj is not None
+        db.delete(obj)
+        db.commit()
+
+    # Confirmation guard blocks missing/wrong confirmation text
+    bad = client.post(
+        f"/settings/backup/files/{bkp_name}/restore",
+        data={"confirm_text": "nope"},
+        follow_redirects=False,
+    )
+    assert bad.status_code == 303
+    assert "err=" in bad.headers["location"]
+
+    # Valid RESTORE restores directly from the local archive without uploading
+    ok = client.post(
+        f"/settings/backup/files/{bkp_name}/restore",
+        data={"confirm_text": "RESTORE"},
+        follow_redirects=False,
+    )
+    assert ok.status_code == 303
+    assert ok.headers["location"] == "/settings/backup?msg=restored"
+
+    with app_instance.state.session_factory() as db:
+        from app.models import CollectionObject
+
+        restored = db.get(CollectionObject, obj_id)
+        assert restored is not None
+        assert restored.title == "Folder Restore Vase"
+
 

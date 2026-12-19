@@ -42,21 +42,21 @@
     <h2 style="font-family:var(--font-serif);font-size:18px;margin:0 0 6px;">What do you need besides the object list?</h2>
     <p class="form-help" style="margin:0 0 12px;">Objects and Recent are always included. Turning a feature off later only hides it; nothing is deleted.</p>
 
+    {% set chosen_modules = form.enabled_modules if form.enabled_modules is defined else None %}
+    {% for mod in optional_modules %}
     <label class="checkbox-card">
-      <input type="checkbox" name="enable_exhibitions" value="true" checked>
+      <input
+        type="checkbox"
+        name="enable_{{ mod.key }}"
+        value="true"
+        {% if chosen_modules is not none %}{% if chosen_modules.get(mod.key) %}checked{% endif %}{% elif mod.default_enabled %}checked{% endif %}
+      >
       <div>
-        <div style="font-weight:600;">Exhibitions</div>
-        <div class="form-help">Plan exhibitions, track which objects are in each, and print checklists.</div>
+        <div style="font-weight:600;">{{ mod.label }}</div>
+        <div class="form-help">{{ mod.description }}</div>
       </div>
     </label>
-
-    <label class="checkbox-card">
-      <input type="checkbox" name="enable_loans" value="true">
-      <div>
-        <div style="font-weight:600;">Loans (Outgoing &amp; Incoming)</div>
-        <div class="form-help">Track objects you lend out and objects you borrow, with due dates and paperwork steps.</div>
-      </div>
-    </label>
+    {% endfor %}
 
     <hr style="border:0;border-top:1px solid var(--border);margin:20px 0;">
 
@@ -72,8 +72,8 @@
       <div class="form-group">
         <label for="backup_dir">Automatic backup folder (local or external drive)</label>
         <div style="display:flex;gap:8px;align-items:center;">
-          <input type="text" id="backup_dir" name="backup_dir" class="form-control mono" value="{{ default_backup_dir }}" style="font-size:13px;flex:1;">
-          <button type="button" class="btn" onclick="openSetupFolderPicker()">Browse…</button>
+          <input type="text" id="backup_dir" name="backup_dir" class="form-control mono" value="{{ form.backup_dir or default_backup_dir }}" style="font-size:13px;flex:1;">
+          <button type="button" class="btn" onclick="openSetupFolderPicker(this)">Browse…</button>
         </div>
       </div>
     </div>
@@ -132,14 +132,23 @@
 
 <script>
   let _sfpCur = "", _sfpParent = null;
-  function openSetupFolderPicker() {
+  function openSetupFolderPicker(btn) {
     const inp = document.getElementById("backup_dir");
     const startPath = inp ? inp.value.trim() : "";
     const body = new URLSearchParams();
     if (startPath) body.set("path", startPath);
 
+    const origText = btn ? btn.textContent : "";
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "Opening…";
+    }
+
     fetch("/setup/fs/pick", { method: "POST", body: body, credentials: "same-origin" })
-      .then(function (r) { return r.json(); })
+      .then(function (r) {
+        if (!r.ok) throw new Error("Picker unavailable");
+        return r.json();
+      })
       .then(function (data) {
         if (data && data.supported) {
           if (!data.cancelled && data.path && inp) {
@@ -153,11 +162,21 @@
       .catch(function () {
         document.getElementById("setup-folder-dialog").showModal();
         sfpLoad(startPath);
+      })
+      .finally(function () {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = origText;
+        }
       });
   }
   function sfpLoad(p) {
-    fetch("/setup/fs/browse" + (p ? ("?path=" + encodeURIComponent(p)) : ""))
-      .then(function (r) { return r.json(); })
+    const list = document.getElementById("sfp-list");
+    fetch("/setup/fs/browse" + (p ? ("?path=" + encodeURIComponent(p)) : ""), { credentials: "same-origin" })
+      .then(function (r) {
+        if (!r.ok) throw new Error("Failed to list folders");
+        return r.json();
+      })
       .then(function (data) {
         _sfpCur = data.current_path || "";
         _sfpParent = data.parent_path || null;
@@ -173,7 +192,6 @@
           b.onclick = function () { sfpLoad(rt.path); };
           roots.appendChild(b);
         });
-        const list = document.getElementById("sfp-list");
         list.innerHTML = "";
         const dirs = data.directories || [];
         if (!dirs.length) {
@@ -190,6 +208,9 @@
           row.onclick = function () { sfpLoad(d.path); };
           list.appendChild(row);
         });
+      })
+      .catch(function () {
+        list.innerHTML = '<div style="padding:12px;color:var(--text-secondary);font-size:13px;">Could not load folders. You can type or paste a folder path directly into the box.</div>';
       });
   }
   function sfpGoParent() { if (_sfpParent) sfpLoad(_sfpParent); }
