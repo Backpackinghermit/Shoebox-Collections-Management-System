@@ -215,6 +215,8 @@ def create_app(
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         if path.startswith("/media/docs/"):
             response.headers.setdefault("Content-Disposition", "attachment")
+        elif path.startswith("/media/images/") or path.startswith("/media/thumbs/") or path.startswith("/media/previews/"):
+            response.headers.setdefault("Cache-Control", "private, max-age=86400")
         if request.method in ("POST", "PUT", "DELETE") and (
             path.startswith("/settings") or path.startswith("/setup")
         ):

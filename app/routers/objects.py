@@ -7,7 +7,7 @@ from typing import Any
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
@@ -33,6 +33,7 @@ from app.services.media_service import (
     add_object_image,
     delete_object_document,
     delete_object_image,
+    ensure_image_preview,
     reorder_object_image,
     set_primary_image,
     update_image_caption,
@@ -1276,6 +1277,32 @@ def add_custom_field_inline_route(
         qs = urlencode({"err": str(exc)})
         return RedirectResponse(url=f"/objects/{object_id}?{qs}", status_code=303)
     return RedirectResponse(url=f"/objects/{object_id}?msg=field_added", status_code=303)
+
+
+@router.get("/objects/{object_id}/images/{image_id}/preview")
+def get_object_image_preview_route(
+    request: Request,
+    object_id: int,
+    image_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_user),
+):
+    image = db.execute(
+        select(ObjectImage).where(ObjectImage.id == image_id, ObjectImage.object_id == object_id)
+    ).scalar_one_or_none()
+    if image is None:
+        raise HTTPException(status_code=404, detail="Image not found.")
+
+    preview_path = ensure_image_preview(request.app.state.config, image.file_path)
+    if not preview_path.is_file():
+        raise HTTPException(status_code=404, detail="Image file not found on disk.")
+
+    media_type = "image/jpeg" if preview_path.suffix.lower() == ".jpg" else (image.mime_type or "image/jpeg")
+    return FileResponse(
+        path=str(preview_path),
+        media_type=media_type,
+        headers={"Cache-Control": "private, max-age=31536000, immutable"},
+    )
 
 
 @router.post("/objects/{object_id}/images")

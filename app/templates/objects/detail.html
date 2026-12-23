@@ -73,7 +73,7 @@
       {% set active_idx = namespace(val=0) %}
       {% for im in images %}{% if im.id == active_image.id %}{% set active_idx.val = loop.index0 %}{% endif %}{% endfor %}
       <img
-        src="/media/{{ active_image.file_path }}"
+        src="/objects/{{ obj.id }}/images/{{ active_image.id }}/preview"
         alt="{{ active_image.caption or obj.title }}"
         style="cursor:zoom-in;"
         title="Click to open full-resolution viewer"
@@ -1242,6 +1242,8 @@
       <span id="lb-caption" style="font-weight:500;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"></span>
     </div>
     <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+      <span id="lb-res-status" style="font-size:11px;color:var(--text-secondary);white-space:nowrap;"></span>
+      <a id="lb-original-link" href="#" target="_blank" rel="noopener" class="btn btn-sm" title="Open original full-resolution file in a new tab">Original</a>
       <button type="button" class="btn btn-sm" onclick="lbZoomBy(-0.25)" aria-label="Zoom out">−</button>
       <span id="lb-zoom-label" class="mono" style="font-size:12px;min-width:44px;text-align:center;">100%</span>
       <button type="button" class="btn btn-sm" onclick="lbZoomBy(0.25)" aria-label="Zoom in">+</button>
@@ -1303,7 +1305,8 @@
     {% for im in images %}
     {
       id: {{ im.id }},
-      src: {{ ("/media/" ~ im.file_path)|tojson }},
+      previewSrc: {{ ("/objects/" ~ obj.id ~ "/images/" ~ im.id ~ "/preview")|tojson }},
+      fullSrc: {{ ("/media/" ~ im.file_path)|tojson }},
       caption: {{ (im.caption or im.original_filename)|tojson }}
     }{% if not loop.last %},{% endif %}
     {% endfor %}
@@ -1360,16 +1363,37 @@
     _lbApplyTransform();
   }
 
+  let _lbRenderToken = 0;
   function _lbRender() {
     if (!_LB_IMAGES.length) return;
+    const token = ++_lbRenderToken;
     const item = _LB_IMAGES[_lbIdx];
     const img = document.getElementById("lb-img");
-    if (img) { img.src = item.src; img.alt = item.caption; }
+    const fullLink = document.getElementById("lb-original-link");
+    const resBadge = document.getElementById("lb-res-status");
+    if (img) {
+      img.src = item.previewSrc;
+      img.alt = item.caption;
+    }
+    if (fullLink) fullLink.href = item.fullSrc;
+    if (resBadge) resBadge.textContent = "Loading full res…";
     const cap = document.getElementById("lb-caption");
     if (cap) cap.textContent = item.caption;
     const cnt = document.getElementById("lb-counter");
     if (cnt) cnt.textContent = (_lbIdx + 1) + " / " + _LB_IMAGES.length;
     lbResetView();
+
+    const fullLoader = new Image();
+    fullLoader.onload = function () {
+      if (token !== _lbRenderToken) return;
+      if (img) img.src = item.fullSrc;
+      if (resBadge) resBadge.textContent = "";
+    };
+    fullLoader.onerror = function () {
+      if (token !== _lbRenderToken) return;
+      if (resBadge) resBadge.textContent = "";
+    };
+    fullLoader.src = item.fullSrc;
   }
 
   function openImageLightbox(index) {

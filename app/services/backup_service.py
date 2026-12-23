@@ -147,13 +147,18 @@ def _create_sqlite_snapshot(source_db_path: Path, dest_db_path: Path) -> None:
 
 
 def _collect_media_files(media_dir: Path) -> list[tuple[Path, str]]:
-    """Return sorted [(absolute_path, archive_member_path)] for all regular files under media_dir."""
+    """Return sorted [(absolute_path, archive_member_path)] for all regular files under media_dir.
+
+    Skips regenerable cached web previews under `media/previews/` to keep backup archives lean.
+    """
     items: list[tuple[Path, str]] = []
     if not media_dir.is_dir():
         return items
     for file_path in sorted(media_dir.rglob("*")):
         if file_path.is_file():
             rel_posix = file_path.relative_to(media_dir).as_posix()
+            if rel_posix.startswith("previews/"):
+                continue
             items.append((file_path, f"media/{rel_posix}"))
     return items
 
@@ -649,7 +654,7 @@ def _validate_and_stage_backup_zip(
 
         # Extract database and media files safely into staging_dir (counting actual written bytes)
         staged_media = staging_dir / "media"
-        for subdir in ("images", "thumbs", "docs"):
+        for subdir in ("images", "thumbs", "previews", "docs"):
             (staged_media / subdir).mkdir(parents=True, exist_ok=True)
 
         extracted_total = 0
@@ -770,7 +775,7 @@ def restore_from_backup_archive(
             try:
                 for child in list(staged_media.iterdir()):
                     shutil.move(str(child), str(config.media_dir / child.name))
-                for required_sub in (config.images_dir, config.thumbs_dir, config.docs_dir):
+                for required_sub in (config.images_dir, config.thumbs_dir, config.previews_dir, config.docs_dir):
                     required_sub.mkdir(parents=True, exist_ok=True)
 
                 # 4. Copy validated snapshot pages into live SQLite database using online backup API

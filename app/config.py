@@ -65,6 +65,11 @@ class AppConfig:
     demo_reset_minutes: int = 60
 
     @property
+    def previews_dir(self) -> Path:
+        """Return directory holding cached web-sized display previews."""
+        return self.media_dir / "previews"
+
+    @property
     def database_url(self) -> str:
         """Return SQLAlchemy SQLite URL for the configured DB path."""
         return f"sqlite:///{self.db_path}"
@@ -107,10 +112,11 @@ def load_config(data_dir: Path | str | None = None) -> AppConfig:
     media_dir = resolved_dir / "media"
     images_dir = media_dir / "images"
     thumbs_dir = media_dir / "thumbs"
+    previews_dir = media_dir / "previews"
     docs_dir = media_dir / "docs"
     backups_dir = resolved_dir / "backups"
 
-    for d in (resolved_dir, media_dir, images_dir, thumbs_dir, docs_dir, backups_dir):
+    for d in (resolved_dir, media_dir, images_dir, thumbs_dir, previews_dir, docs_dir, backups_dir):
         d.mkdir(parents=True, exist_ok=True)
 
     db_path = resolved_dir / "collections.db"

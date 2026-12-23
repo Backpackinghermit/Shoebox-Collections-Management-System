@@ -615,3 +615,53 @@ def test_multiple_image_uploads_on_create_and_detail(client: TestClient, app_ins
         assert len(list(db.execute(select(ObjectImage).where(ObjectImage.object_id == obj_id)).scalars().all())) == 6
 
 
+def test_web_preview_generation_lazy_regeneration_and_cleanup(client: TestClient, app_instance) -> None:
+    from app.services.media_service import preview_rel_for_image
+
+    _bootstrap_users_and_login_admin(client, app_instance)
+
+    big_png = _make_png_bytes((60, 110, 160), size=(3200, 2400))
+    resp = client.post(
+        "/objects/new",
+        data={"accession_number": "2026.777", "title": "Large Archival Map", "status": "In storage"},
+        files={"primary_image": ("archival_map.png", big_png, "image/png")},
+    )
+    assert resp.status_code == 303
+    obj_id = int(resp.headers["location"].split("/objects/")[1].split("?")[0])
+
+    with app_instance.state.session_factory() as db:
+        im = db.execute(select(ObjectImage).where(ObjectImage.object_id == obj_id)).scalar_one()
+        img_id = im.id
+        img_file_path = im.file_path
+        assert im.width == 3200 and im.height == 2400
+
+    preview_abs = app_instance.state.config.media_dir / preview_rel_for_image(img_file_path)
+    assert preview_abs.is_file()
+    with Image.open(preview_abs) as pv:
+        assert max(pv.size) == 1600
+
+    # Object page loads the fast preview URL in the main viewer and provides fullSrc for lightbox
+    detail_html = client.get(f"/objects/{obj_id}").text
+    assert f'src="/objects/{obj_id}/images/{img_id}/preview"' in detail_html
+    assert f"/media/{img_file_path}" in detail_html
+
+    # Preview route serves JPEG with long-lived immutable Cache-Control
+    pv_resp = client.get(f"/objects/{obj_id}/images/{img_id}/preview")
+    assert pv_resp.status_code == 200
+    assert pv_resp.headers["content-type"].startswith("image/jpeg")
+    assert "immutable" in pv_resp.headers.get("cache-control", "")
+
+    # Simulate legacy photo without a preview: deleting preview lazily regenerates it on request
+    preview_abs.unlink()
+    assert not preview_abs.exists()
+    pv_regen = client.get(f"/objects/{obj_id}/images/{img_id}/preview")
+    assert pv_regen.status_code == 200
+    assert preview_abs.is_file()
+
+    # Deleting the image also removes the cached preview file
+    del_resp = client.post(f"/objects/{obj_id}/images/{img_id}/delete")
+    assert del_resp.status_code == 303
+    assert not preview_abs.exists()
+
+
+

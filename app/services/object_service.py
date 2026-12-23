@@ -7,6 +7,7 @@ import re
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
+from pathlib import Path
 from typing import Any
 
 from sqlalchemy import String, asc, cast, desc, exists, func, or_, select, update
@@ -827,6 +828,7 @@ def delete_object(
     for im in obj.images:
         disk_paths.append(config.media_dir / im.file_path)
         disk_paths.append(config.media_dir / im.thumb_path)
+        disk_paths.append(config.media_dir / f"previews/{Path(im.file_path).stem}_preview.jpg")
     for doc in obj.documents:
         disk_paths.append(config.media_dir / doc.file_path)
 

@@ -36,6 +36,8 @@ MAX_IMAGE_BYTES = 100 * 1024 * 1024  # 100 MB
 MAX_DOC_BYTES = _resolve_max_doc_bytes()
 _UPLOAD_CHUNK_BYTES = 1024 * 1024  # 1 MiB
 THUMB_SIZE = (240, 240)
+PREVIEW_SIZE = (1600, 1600)
+PREVIEW_QUALITY = 85
 
 _SAFE_FILENAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
 
@@ -44,6 +46,53 @@ def _sanitize_filename(filename: str, fallback: str = "file") -> str:
     base = Path(filename or fallback).name
     cleaned = _SAFE_FILENAME_RE.sub("_", base).strip("._")
     return cleaned[:120] or fallback
+
+
+def preview_rel_for_image(file_path: str) -> str:
+    """Return the deterministic relative preview path for an image's file_path."""
+    stem = Path(file_path).stem
+    return f"previews/{stem}_preview.jpg"
+
+
+def _render_preview_jpeg_bytes(img: Image.Image) -> bytes:
+    """Render a web-sized (<=1600px) progressive JPEG preview from an already-transposed PIL Image."""
+    preview = img.copy()
+    if preview.mode in ("RGBA", "LA") or (preview.mode == "P" and "transparency" in preview.info):
+        rgba = preview.convert("RGBA")
+        bg = Image.new("RGB", rgba.size, (255, 255, 255))
+        bg.paste(rgba, mask=rgba.getchannel("A"))
+        preview = bg
+    elif preview.mode != "RGB":
+        preview = preview.convert("RGB")
+    preview.thumbnail(PREVIEW_SIZE, Image.Resampling.LANCZOS)
+    buf = io.BytesIO()
+    preview.save(buf, format="JPEG", quality=PREVIEW_QUALITY, optimize=True, progressive=True)
+    return buf.getvalue()
+
+
+def ensure_image_preview(config: AppConfig, file_path: str) -> Path:
+    """Return the cached web preview path for `file_path`, generating it lazily on first request."""
+    orig_abs = config.media_dir / file_path
+    preview_abs = config.media_dir / preview_rel_for_image(file_path)
+    if preview_abs.is_file():
+        return preview_abs
+    if not orig_abs.is_file():
+        return orig_abs
+
+    try:
+        with Image.open(orig_abs) as opened:
+            transposed = ImageOps.exif_transpose(opened)
+            preview_bytes = _render_preview_jpeg_bytes(transposed)
+        preview_abs.parent.mkdir(parents=True, exist_ok=True)
+        tmp_path = preview_abs.with_suffix(f".{uuid.uuid4().hex[:8]}.tmp")
+        try:
+            tmp_path.write_bytes(preview_bytes)
+            tmp_path.replace(preview_abs)
+        finally:
+            tmp_path.unlink(missing_ok=True)
+        return preview_abs
+    except (UnidentifiedImageError, OSError, ValueError):
+        return orig_abs
 
 
 def add_object_image(
@@ -71,6 +120,7 @@ def add_object_image(
             transposed = ImageOps.exif_transpose(opened)
             width, height = transposed.size
             img_format = (opened.format or "PNG").upper()
+            preview_bytes = _render_preview_jpeg_bytes(transposed)
             thumb = transposed.copy()
             if thumb.mode not in ("RGB", "RGBA"):
                 thumb = thumb.convert("RGB")
@@ -87,11 +137,17 @@ def add_object_image(
 
     img_rel = f"images/{obj.id}_{unique_id}{ext}"
     thumb_rel = f"thumbs/{obj.id}_{unique_id}_thumb.png"
+    preview_rel = preview_rel_for_image(img_rel)
     img_abs = config.media_dir / img_rel
     thumb_abs = config.media_dir / thumb_rel
+    preview_abs = config.media_dir / preview_rel
 
+    img_abs.parent.mkdir(parents=True, exist_ok=True)
+    thumb_abs.parent.mkdir(parents=True, exist_ok=True)
+    preview_abs.parent.mkdir(parents=True, exist_ok=True)
     img_abs.write_bytes(data_bytes)
     thumb_abs.write_bytes(thumb_bytes)
+    preview_abs.write_bytes(preview_bytes)
 
     sha256 = hashlib.sha256(data_bytes).hexdigest()
     guessed_mime, _ = mimetypes.guess_type(safe_orig)
@@ -250,6 +306,7 @@ def delete_object_image(
     was_primary = image.is_primary
     img_abs = config.media_dir / image.file_path
     thumb_abs = config.media_dir / image.thumb_path
+    preview_abs = config.media_dir / preview_rel_for_image(image.file_path)
     orig_name = image.original_filename
 
     db.delete(image)
@@ -275,7 +332,7 @@ def delete_object_image(
     )
     db.commit()
 
-    for path in (img_abs, thumb_abs):
+    for path in (img_abs, thumb_abs, preview_abs):
         try:
             if path.is_file():
                 path.unlink()
