@@ -1084,13 +1084,24 @@
 <dialog id="upload-image-dialog" class="modal-dialog" aria-labelledby="upload-image-title">
   <form method="post" action="/objects/{{ obj.id }}/images" enctype="multipart/form-data">
     <div class="modal-header">
-      <h2 id="upload-image-title">Add image</h2>
+      <h2 id="upload-image-title">Add images</h2>
       <button type="button" class="btn btn-sm" onclick="document.getElementById('upload-image-dialog').close()">Close</button>
     </div>
     <div class="modal-body">
       <div class="form-group">
-        <label for="upload_img_file">Image file *</label>
-        <input id="upload_img_file" type="file" name="file" accept="image/*" required class="form-control">
+        <label for="upload_img_file">Image file(s) *</label>
+        <input
+          id="upload_img_file"
+          type="file"
+          name="file"
+          accept="image/*"
+          multiple
+          required
+          class="form-control"
+          onchange="const n=this.files?this.files.length:0; document.getElementById('upload-img-count').textContent = n > 1 ? (n + ' files selected') : '';"
+        >
+        <div id="upload-img-count" class="form-help"></div>
+        <div class="form-help">Select one or more photos (hold Ctrl/Shift or Cmd on Mac).</div>
       </div>
       <div class="form-group">
         <label for="upload_img_caption">Caption (optional)</label>
@@ -1098,12 +1109,12 @@
       </div>
       <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
         <input type="checkbox" name="make_primary" value="true" {% if not images %}checked{% endif %} style="width:16px;height:16px;accent-color:var(--accent);">
-        <span>Make this the primary image</span>
+        <span>Make first uploaded image the primary image</span>
       </label>
     </div>
     <div class="modal-footer">
       <button type="button" class="btn" onclick="document.getElementById('upload-image-dialog').close()">Cancel</button>
-      <button type="submit" class="btn btn-primary">Upload image</button>
+      <button type="submit" class="btn btn-primary">Upload image(s)</button>
     </div>
   </form>
 </dialog>

@@ -523,3 +523,93 @@ def test_seeded_200_objects_pagination_navigation_and_admin_gear_visibility(
         assert home_staff.status_code == 200
         assert 'aria-label="Settings"' not in home_staff.text
 
+
+def test_multiple_image_uploads_on_create_and_detail(client: TestClient, app_instance) -> None:
+    _bootstrap_users_and_login_admin(client, app_instance)
+
+    # New object page renders multi-select image input
+    new_html = client.get("/objects/new").text
+    assert 'name="primary_image"' in new_html
+    assert "multiple" in new_html
+
+    png1 = _make_png_bytes((200, 50, 50))
+    png2 = _make_png_bytes((50, 200, 50))
+    png3 = _make_png_bytes((50, 50, 200))
+
+    # 1. Create an object with 3 images in one submission
+    resp = client.post(
+        "/objects/new",
+        data={"accession_number": "2026.555", "title": "Multi Photo Vase", "status": "In storage"},
+        files=[
+            ("primary_image", ("front.png", png1, "image/png")),
+            ("primary_image", ("back.png", png2, "image/png")),
+            ("primary_image", ("base.png", png3, "image/png")),
+        ],
+    )
+    assert resp.status_code == 303
+    obj_id = int(resp.headers["location"].split("/objects/")[1].split("?")[0])
+
+    with app_instance.state.session_factory() as db:
+        imgs = list(
+            db.execute(
+                select(ObjectImage)
+                .where(ObjectImage.object_id == obj_id)
+                .order_by(ObjectImage.sort_order.asc())
+            )
+            .scalars()
+            .all()
+        )
+        assert len(imgs) == 3
+        assert [im.original_filename for im in imgs] == ["front.png", "back.png", "base.png"]
+        assert [im.is_primary for im in imgs] == [True, False, False]
+        assert [im.sort_order for im in imgs] == [0, 1, 2]
+        for im in imgs:
+            assert (app_instance.state.config.media_dir / im.thumb_path).is_file()
+
+    # Detail page upload dialog also supports multiple selection
+    detail_html = client.get(f"/objects/{obj_id}").text
+    assert 'id="upload_img_file"' in detail_html
+    assert "multiple" in detail_html
+
+    # 2. Upload 2 more images on the object detail page with make_primary=true
+    r_add = client.post(
+        f"/objects/{obj_id}/images",
+        data={"caption": "Detail shots", "make_primary": "true"},
+        files=[
+            ("file", ("detail1.png", _make_png_bytes((10, 10, 10)), "image/png")),
+            ("file", ("detail2.png", _make_png_bytes((240, 240, 240)), "image/png")),
+        ],
+    )
+    assert r_add.status_code == 303
+    assert "msg=images_added" in r_add.headers["location"]
+
+    with app_instance.state.session_factory() as db:
+        imgs2 = list(
+            db.execute(
+                select(ObjectImage)
+                .where(ObjectImage.object_id == obj_id)
+                .order_by(ObjectImage.sort_order.asc())
+            )
+            .scalars()
+            .all()
+        )
+        assert len(imgs2) == 5
+        primary_names = [im.original_filename for im in imgs2 if im.is_primary]
+        assert primary_names == ["detail1.png"]
+
+    # 3. Partial batch failure keeps valid image and reports error for invalid file
+    r_part = client.post(
+        f"/objects/{obj_id}/images",
+        files=[
+            ("file", ("good.png", _make_png_bytes((99, 99, 99)), "image/png")),
+            ("file", ("broken.png", b"not-a-valid-image", "image/png")),
+        ],
+    )
+    assert r_part.status_code == 303
+    assert "msg=image_added" in r_part.headers["location"]
+    assert "err=" in r_part.headers["location"]
+    assert "broken.png" in r_part.headers["location"]
+    with app_instance.state.session_factory() as db:
+        assert len(list(db.execute(select(ObjectImage).where(ObjectImage.object_id == obj_id)).scalars().all())) == 6
+
+

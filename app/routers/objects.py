@@ -119,6 +119,7 @@ FLASH_MESSAGES: dict[str, str] = {
     "deaccessioned": "Object marked as Deaccessioned and moved out of the active collection list.",
     "moved": "Object location updated.",
     "image_added": "Image uploaded and thumbnail generated.",
+    "images_added": "Images uploaded and thumbnails generated.",
     "image_updated": "Image updated.",
     "image_deleted": "Image removed.",
     "doc_added": "Document attached.",
@@ -734,7 +735,6 @@ def new_object_page(
 @router.post("/objects/new", response_class=HTMLResponse)
 async def create_object_route(
     request: Request,
-    primary_image: UploadFile | None = File(None),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_user),
 ):
@@ -770,21 +770,6 @@ async def create_object_route(
             custom_inputs=custom_inputs,
             user=current_user,
         )
-        if primary_image and primary_image.filename:
-            img_bytes = await primary_image.read()
-            if img_bytes:
-                add_object_image(
-                    db,
-                    request.app.state.config,
-                    obj=obj,
-                    filename=primary_image.filename,
-                    content_type=primary_image.content_type,
-                    data_bytes=img_bytes,
-                    caption=str(form.get("image_caption") or ""),
-                    make_primary=True,
-                    user=current_user,
-                )
-        return RedirectResponse(url=f"/objects/{obj.id}?msg=created", status_code=303)
     except ValueError as exc:
         base_ctx = _base_context(db, current_user)
         vocab_datalists = (
@@ -809,6 +794,39 @@ async def create_object_route(
             },
             status_code=400,
         )
+
+    raw_uploads = [
+        item
+        for item in form.getlist("primary_image")
+        if hasattr(item, "read") and getattr(item, "filename", "")
+    ]
+    caption_val = str(form.get("image_caption") or "")
+    uploaded_count = 0
+    image_errors: list[str] = []
+    for upload in raw_uploads:
+        img_bytes = await upload.read()
+        if not img_bytes:
+            continue
+        try:
+            add_object_image(
+                db,
+                request.app.state.config,
+                obj=obj,
+                filename=upload.filename,
+                content_type=getattr(upload, "content_type", None),
+                data_bytes=img_bytes,
+                caption=caption_val,
+                make_primary=(uploaded_count == 0),
+                user=current_user,
+            )
+            uploaded_count += 1
+        except ValueError as exc:
+            image_errors.append(f"{upload.filename}: {exc}")
+
+    params: dict[str, str] = {"msg": "created"}
+    if image_errors:
+        params["err"] = "; ".join(image_errors)
+    return RedirectResponse(url=f"/objects/{obj.id}?{urlencode(params)}", status_code=303)
 
 
 def _render_object_detail(
@@ -1264,31 +1282,47 @@ def add_custom_field_inline_route(
 async def upload_object_image_route(
     request: Request,
     object_id: int,
-    file: UploadFile = File(...),
+    file: list[UploadFile] = File(...),
     caption: str = Form(""),
     make_primary: bool = Form(False),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_user),
 ):
     obj = _load_object_or_404(db, object_id)
-    data_bytes = await file.read()
-    try:
-        record = add_object_image(
-            db,
-            request.app.state.config,
-            obj=obj,
-            filename=file.filename or "image.png",
-            content_type=file.content_type,
-            data_bytes=data_bytes,
-            caption=caption,
-            make_primary=make_primary,
-            user=current_user,
-        )
-    except ValueError as exc:
-        qs = urlencode({"err": str(exc)})
+    valid_uploads = [u for u in file if u and (u.filename or "").strip()]
+    if not valid_uploads:
+        qs = urlencode({"err": "Please choose at least one image file."})
         return RedirectResponse(url=f"/objects/{object_id}?{qs}", status_code=303)
 
-    return RedirectResponse(url=f"/objects/{object_id}?img={record.id}&msg=image_added", status_code=303)
+    uploaded_records: list[ObjectImage] = []
+    errors: list[str] = []
+    for upload in valid_uploads:
+        data_bytes = await upload.read()
+        try:
+            record = add_object_image(
+                db,
+                request.app.state.config,
+                obj=obj,
+                filename=upload.filename or "image.png",
+                content_type=upload.content_type,
+                data_bytes=data_bytes,
+                caption=caption,
+                make_primary=(make_primary and len(uploaded_records) == 0),
+                user=current_user,
+            )
+            uploaded_records.append(record)
+        except ValueError as exc:
+            errors.append(f"{upload.filename or 'image'}: {exc}")
+
+    if not uploaded_records:
+        qs = urlencode({"err": "; ".join(errors) or "Could not upload image(s)."})
+        return RedirectResponse(url=f"/objects/{object_id}?{qs}", status_code=303)
+
+    msg_key = "images_added" if len(uploaded_records) > 1 else "image_added"
+    params: dict[str, str] = {"img": str(uploaded_records[0].id), "msg": msg_key}
+    if errors:
+        params["err"] = "; ".join(errors)
+    return RedirectResponse(url=f"/objects/{object_id}?{urlencode(params)}", status_code=303)
 
 
 @router.post("/objects/{object_id}/images/{image_id}/primary")
