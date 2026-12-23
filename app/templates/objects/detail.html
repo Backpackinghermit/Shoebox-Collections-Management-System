@@ -134,8 +134,7 @@
         class="gallery-thumb-btn {% if active_image and active_image.id == im.id %}active{% endif %}"
         data-image-id="{{ im.id }}"
         {% if current_user.role != 'viewer' and images|length > 1 %}draggable="true"{% endif %}
-        aria-label="View image {{ loop.index }} ({{ im.caption or im.original_filename }})"
-        onclick="event.preventDefault(); openImageLightboxById({{ im.id }});"
+        aria-label="Show image {{ loop.index }} ({{ im.caption or im.original_filename }})"
       >
         <img src="/media/{{ im.thumb_path }}" alt="" draggable="false">
         {% if im.is_primary %}<span class="primary-badge">1st</span>{% endif %}
