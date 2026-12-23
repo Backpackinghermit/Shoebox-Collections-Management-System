@@ -5,20 +5,36 @@ from __future__ import annotations
 import hashlib
 import io
 import mimetypes
+import os
 import re
 import uuid
 from pathlib import Path
+from typing import Any
 
 from PIL import Image, ImageOps, UnidentifiedImageError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import AppConfig
-from app.models import CollectionObject, ObjectDocument, ObjectImage, User
+from app.models import CollectionObject, ConditionReport, ObjectDocument, ObjectImage, User
 from app.services.audit_service import log_audit_event
 
+
+def _resolve_max_doc_bytes() -> int:
+    """Resolve the document upload limit (default 250 MB, overridable via COLLECTIONS_MAX_DOC_MB)."""
+    raw = os.environ.get("COLLECTIONS_MAX_DOC_MB", "").strip()
+    if raw:
+        try:
+            mb = max(1, int(raw))
+            return mb * 1024 * 1024
+        except ValueError:
+            pass
+    return 250 * 1024 * 1024  # 250 MB default
+
+
 MAX_IMAGE_BYTES = 100 * 1024 * 1024  # 100 MB
-MAX_DOC_BYTES = 50 * 1024 * 1024  # 50 MB
+MAX_DOC_BYTES = _resolve_max_doc_bytes()
+_UPLOAD_CHUNK_BYTES = 1024 * 1024  # 1 MiB
 THUMB_SIZE = (240, 240)
 
 _SAFE_FILENAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
@@ -267,6 +283,35 @@ def delete_object_image(
             pass
 
 
+async def stream_upload_to_path(
+    upload_file: Any,
+    dest_path: Path,
+    max_bytes: int,
+) -> tuple[int, str]:
+    """Stream an UploadFile directly to `dest_path` in chunks, computing SHA-256 and enforcing `max_bytes`."""
+    dest_path.parent.mkdir(parents=True, exist_ok=True)
+    digest = hashlib.sha256()
+    total_bytes = 0
+    try:
+        with dest_path.open("wb") as out_fh:
+            while True:
+                chunk = await upload_file.read(_UPLOAD_CHUNK_BYTES)
+                if not chunk:
+                    break
+                total_bytes += len(chunk)
+                if total_bytes > max_bytes:
+                    limit_mb = max(1, max_bytes // (1024 * 1024))
+                    raise ValueError(f"Document exceeds the {limit_mb} MB upload limit.")
+                digest.update(chunk)
+                out_fh.write(chunk)
+        if total_bytes == 0:
+            raise ValueError("Uploaded document file is empty.")
+    except Exception:
+        dest_path.unlink(missing_ok=True)
+        raise
+    return total_bytes, digest.hexdigest()
+
+
 def add_object_document(
     db: Session,
     config: AppConfig,
@@ -274,24 +319,62 @@ def add_object_document(
     obj: CollectionObject,
     filename: str,
     content_type: str | None,
-    data_bytes: bytes,
+    data_bytes: bytes | None = None,
+    staged_file_path: Path | None = None,
+    staged_file_size: int | None = None,
+    staged_sha256: str | None = None,
     title: str | None,
     doc_type: str | None,
+    condition_report_id: int | None = None,
     user: User | None = None,
+    auto_commit: bool = True,
 ) -> ObjectDocument:
     """Store an attached document on disk and record metadata in object_documents."""
-    if not data_bytes:
-        raise ValueError("Uploaded document file is empty.")
-    if len(data_bytes) > MAX_DOC_BYTES:
-        raise ValueError("Document exceeds the 50 MB upload limit.")
+    if condition_report_id is not None:
+        cr = db.execute(
+            select(ConditionReport).where(
+                ConditionReport.id == condition_report_id,
+                ConditionReport.object_id == obj.id,
+            )
+        ).scalar_one_or_none()
+        if cr is None:
+            raise ValueError("Selected condition report does not belong to this object.")
 
     safe_orig = _sanitize_filename(filename, fallback="document.bin")
     unique_id = uuid.uuid4().hex[:12]
     doc_rel = f"docs/{obj.id}_{unique_id}_{safe_orig}"
     doc_abs = config.media_dir / doc_rel
-    doc_abs.write_bytes(data_bytes)
 
-    sha256 = hashlib.sha256(data_bytes).hexdigest()
+    if staged_file_path is not None:
+        if not staged_file_path.is_file():
+            raise ValueError("Uploaded document file is empty.")
+        file_size = staged_file_size if staged_file_size is not None else staged_file_path.stat().st_size
+        if file_size <= 0:
+            raise ValueError("Uploaded document file is empty.")
+        if file_size > MAX_DOC_BYTES:
+            limit_mb = max(1, MAX_DOC_BYTES // (1024 * 1024))
+            raise ValueError(f"Document exceeds the {limit_mb} MB upload limit.")
+        if staged_sha256:
+            sha256 = staged_sha256
+        else:
+            digest = hashlib.sha256()
+            with staged_file_path.open("rb") as fh:
+                for blk in iter(lambda: fh.read(_UPLOAD_CHUNK_BYTES), b""):
+                    digest.update(blk)
+            sha256 = digest.hexdigest()
+        doc_abs.parent.mkdir(parents=True, exist_ok=True)
+        staged_file_path.replace(doc_abs)
+    else:
+        if not data_bytes:
+            raise ValueError("Uploaded document file is empty.")
+        if len(data_bytes) > MAX_DOC_BYTES:
+            limit_mb = max(1, MAX_DOC_BYTES // (1024 * 1024))
+            raise ValueError(f"Document exceeds the {limit_mb} MB upload limit.")
+        doc_abs.parent.mkdir(parents=True, exist_ok=True)
+        doc_abs.write_bytes(data_bytes)
+        file_size = len(data_bytes)
+        sha256 = hashlib.sha256(data_bytes).hexdigest()
+
     guessed_mime, _ = mimetypes.guess_type(safe_orig)
     mime = content_type or guessed_mime or "application/octet-stream"
     clean_title = (title or "").strip() or Path(safe_orig).stem
@@ -303,8 +386,9 @@ def add_object_document(
         title=clean_title[:255],
         doc_type=(doc_type or "").strip()[:60] or "Other",
         mime_type=mime[:100],
-        file_size=len(data_bytes),
+        file_size=file_size,
         sha256=sha256,
+        condition_report_id=condition_report_id,
         uploaded_by=user.id if user else None,
     )
     db.add(doc)
@@ -318,9 +402,51 @@ def add_object_document(
         action="upload_document",
         summary=f"Attached document '{clean_title}' to {obj.accession_number}",
     )
-    db.commit()
-    db.refresh(doc)
+    if auto_commit:
+        db.commit()
+        db.refresh(doc)
     return doc
+
+
+async def add_object_document_from_upload(
+    db: Session,
+    config: AppConfig,
+    *,
+    obj: CollectionObject,
+    upload_file: Any,
+    title: str | None,
+    doc_type: str | None,
+    condition_report_id: int | None = None,
+    user: User | None = None,
+    auto_commit: bool = True,
+) -> ObjectDocument:
+    """Stream an UploadFile directly to disk and register it in object_documents."""
+    tmp_path = config.docs_dir / f".upload_{uuid.uuid4().hex}.tmp"
+    doc_path_to_cleanup: Path | None = None
+    try:
+        file_size, sha256 = await stream_upload_to_path(upload_file, tmp_path, MAX_DOC_BYTES)
+        doc = add_object_document(
+            db,
+            config,
+            obj=obj,
+            filename=upload_file.filename or "document.pdf",
+            content_type=upload_file.content_type,
+            staged_file_path=tmp_path,
+            staged_file_size=file_size,
+            staged_sha256=sha256,
+            title=title,
+            doc_type=doc_type,
+            condition_report_id=condition_report_id,
+            user=user,
+            auto_commit=auto_commit,
+        )
+        doc_path_to_cleanup = config.media_dir / doc.file_path
+        return doc
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        if doc_path_to_cleanup is not None and auto_commit:
+            doc_path_to_cleanup.unlink(missing_ok=True)
+        raise
 
 
 def delete_object_document(

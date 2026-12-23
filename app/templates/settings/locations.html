@@ -1,0 +1,169 @@
+{% extends "base.html" %}
+{% set hide_tabs = True %}
+{% block title %}Locations — {{ institution_name or "Collections" }}{% endblock %}
+
+{% block content %}
+<div class="workspace-main">
+  {% include "settings/_sidebar.html" %}
+
+  <main class="content-area" style="padding:28px 40px;">
+    <div style="max-width:1040px;display:flex;flex-direction:column;gap:24px;">
+      <div style="display:flex;align-items:flex-end;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+        <div>
+          <h1 class="object-title" style="font-size:30px;margin-bottom:6px;">Locations</h1>
+          <p style="margin:0;color:var(--text-secondary);font-size:15px;">
+            Organize buildings, galleries, rooms, cases, and shelves. Renaming a parent updates all sub-location paths automatically.
+          </p>
+        </div>
+        <button type="button" class="btn btn-primary" onclick="document.getElementById('new-loc-dialog').showModal()">+ Add location</button>
+      </div>
+
+      {% if flash_message %}
+      <div class="alert alert-success" role="status" style="margin:0;">{{ flash_message }}</div>
+      {% endif %}
+      {% if error_message %}
+      <div class="alert alert-error" role="alert" style="margin:0;">{{ error_message }}</div>
+      {% endif %}
+
+      <section aria-labelledby="loc-heading">
+        <h2 id="loc-heading" class="sr-only">Managed locations</h2>
+        {% if locations_usage %}
+        <div class="spreadsheet-wrap" style="margin:0;">
+          <table class="spreadsheet-table" style="min-width:660px;">
+            <thead>
+              <tr>
+                <th>Full location path</th>
+                <th>Notes</th>
+                <th>Status</th>
+                <th>Objects here</th>
+                <th>Sub-locations</th>
+                <th style="text-align:right;">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for row in locations_usage %}
+              {% set loc = row.location %}
+              <tr>
+                <td style="font-weight:600;padding-left:{{ 12 + (row.depth * 24) }}px;">
+                  {% if row.depth > 0 %}<span style="color:var(--text-muted);margin-right:4px;" aria-hidden="true">└─</span>{% endif %}{{ loc.name }}
+                  {% if row.depth > 0 %}<div style="font-size:12px;font-weight:400;color:var(--text-secondary);">{{ loc.full_path }}</div>{% endif %}
+                </td>
+                <td style="color:var(--text-secondary);font-size:13px;">{{ loc.notes or "—" }}</td>
+                <td>
+                  {% if loc.is_active %}
+                  <span class="status-dot dot-green">Active</span>
+                  {% else %}
+                  <span class="status-dot dot-neutral">Archived</span>
+                  {% endif %}
+                </td>
+                <td class="mono">{{ row.object_count }}</td>
+                <td class="mono">{{ row.child_count }}</td>
+                <td style="text-align:right;white-space:nowrap;">
+                  <button type="button" class="btn btn-sm" onclick="document.getElementById('edit-loc-{{ loc.id }}').showModal()">Edit</button>
+                  {% if row.object_count == 0 and row.child_count == 0 %}
+                  <form
+                    method="post"
+                    action="/settings/locations/{{ loc.id }}/delete"
+                    style="display:inline;margin:0;"
+                    data-path="{{ loc.full_path }}"
+                    onsubmit="return confirm('Delete unused location \x22' + this.dataset.path + '\x22? Past location history text snapshots are preserved.');"
+                  >
+                    <button type="submit" class="btn btn-sm" style="color:var(--chip-red);">Delete</button>
+                  </form>
+                  {% endif %}
+                </td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% else %}
+        <div class="card" style="color:var(--text-secondary);">
+          No managed locations created yet. Add buildings, galleries, rooms, or shelves so staff can track object moves cleanly.
+        </div>
+        {% endif %}
+      </section>
+    </div>
+  </main>
+</div>
+
+{# Add Location Dialog #}
+<dialog id="new-loc-dialog" class="modal-dialog" aria-labelledby="new-loc-title">
+  <form method="post" action="/settings/locations/create">
+    <div class="modal-header">
+      <h2 id="new-loc-title">Add location</h2>
+      <button type="button" class="btn btn-sm" onclick="document.getElementById('new-loc-dialog').close()">Close</button>
+    </div>
+    <div class="modal-body">
+      <div class="form-group">
+        <label for="nloc_parent">Parent location (optional)</label>
+        <select id="nloc_parent" name="parent_id" class="form-control">
+          <option value="">— Top-level building / area —</option>
+          {% for ploc in active_locations %}
+          <option value="{{ ploc.id }}">{{ ploc.tree_label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="form-group">
+        <label for="nloc_name">Location name *</label>
+        <input id="nloc_name" type="text" name="name" class="form-control" required maxlength="120" placeholder="e.g. Vault B, Shelf 3, North Gallery">
+      </div>
+      <div class="form-group" style="margin-bottom:0;">
+        <label for="nloc_notes">Notes (optional)</label>
+        <input id="nloc_notes" type="text" name="notes" class="form-control" placeholder="e.g. Climate-controlled textile rack">
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button type="button" class="btn" onclick="document.getElementById('new-loc-dialog').close()">Cancel</button>
+      <button type="submit" class="btn btn-primary">Create location</button>
+    </div>
+  </form>
+</dialog>
+
+{# Edit Location Dialogs #}
+{% for row in locations_usage %}
+{% set loc = row.location %}
+<dialog id="edit-loc-{{ loc.id }}" class="modal-dialog" aria-labelledby="edit-loc-title-{{ loc.id }}">
+  <form method="post" action="/settings/locations/{{ loc.id }}/update">
+    <div class="modal-header">
+      <h2 id="edit-loc-title-{{ loc.id }}">Edit location</h2>
+      <button type="button" class="btn btn-sm" onclick="document.getElementById('edit-loc-{{ loc.id }}').close()">Close</button>
+    </div>
+    <div class="modal-body">
+      <div class="form-group">
+        <label for="eloc_parent_{{ loc.id }}">Parent location</label>
+        <select id="eloc_parent_{{ loc.id }}" name="parent_id" class="form-control">
+          <option value="">— Top-level building / area —</option>
+          {% for cand in locations_usage %}
+          {% if cand.location.id != loc.id %}
+          <option value="{{ cand.location.id }}" {% if loc.parent_id == cand.location.id %}selected{% endif %}>{{ cand.tree_label }}</option>
+          {% endif %}
+          {% endfor %}
+        </select>
+      </div>
+      <div class="form-group">
+        <label for="eloc_name_{{ loc.id }}">Location name *</label>
+        <input id="eloc_name_{{ loc.id }}" type="text" name="name" class="form-control" required maxlength="120" value="{{ loc.name }}">
+      </div>
+      <div class="form-group">
+        <label for="eloc_notes_{{ loc.id }}">Notes (optional)</label>
+        <input id="eloc_notes_{{ loc.id }}" type="text" name="notes" class="form-control" value="{{ loc.notes or '' }}">
+      </div>
+      <label class="checkbox-card" style="margin-bottom:0;">
+        <input type="checkbox" name="is_active" value="true" {% if loc.is_active %}checked{% endif %}>
+        <div>
+          <div style="font-weight:600;">Active (available in Move… dropdowns)</div>
+          <div class="form-help">Archive retired rooms or shelves without losing historical movement logs.</div>
+        </div>
+      </label>
+    </div>
+    <div class="modal-footer">
+      <button type="button" class="btn" onclick="document.getElementById('edit-loc-{{ loc.id }}').close()">Cancel</button>
+      <button type="submit" class="btn btn-primary">Save location</button>
+    </div>
+  </form>
+</dialog>
+{% endfor %}
+{% endblock %}
+
+{% block footer_left %}<span>Settings · Locations</span>{% endblock %}

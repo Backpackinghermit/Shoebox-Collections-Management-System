@@ -294,14 +294,14 @@
           {% endif %}
         </dd>
 
-        <dt><label for="edit_object_type">Object name</label></dt>
+        <dt><label for="edit_object_type">Object type</label></dt>
         <dd>
-          <input id="edit_object_type" type="text" name="object_type" class="inline-edit-input" maxlength="120" value="{{ d.get('object_type', '') if use_draft else (obj.object_type or '') }}">
+          <input id="edit_object_type" type="text" name="object_type" class="inline-edit-input" maxlength="120" value="{{ d.get('object_type', '') if use_draft else (obj.object_type or '') }}" {% if vocab_datalists and vocab_datalists.get('object_type') %}list="vocab_list_object_type"{% endif %}>
         </dd>
 
         <dt><label for="edit_maker">Maker / culture</label></dt>
         <dd>
-          <input id="edit_maker" type="text" name="maker" class="inline-edit-input" maxlength="255" value="{{ d.get('maker', '') if use_draft else (obj.maker or '') }}">
+          <input id="edit_maker" type="text" name="maker" class="inline-edit-input" maxlength="255" value="{{ d.get('maker', '') if use_draft else (obj.maker or '') }}" {% if vocab_datalists and vocab_datalists.get('maker') %}list="vocab_list_maker"{% endif %}>
         </dd>
 
         <dt><label for="edit_date_display">Date</label></dt>
@@ -320,7 +320,7 @@
 
         <dt><label for="edit_medium">Materials</label></dt>
         <dd>
-          <input id="edit_medium" type="text" name="medium" class="inline-edit-input" maxlength="500" value="{{ d.get('medium', '') if use_draft else (obj.medium or '') }}">
+          <input id="edit_medium" type="text" name="medium" class="inline-edit-input" maxlength="500" value="{{ d.get('medium', '') if use_draft else (obj.medium or '') }}" {% if vocab_datalists and vocab_datalists.get('medium') %}list="vocab_list_medium"{% endif %}>
         </dd>
 
         <dt><label for="edit_dimensions">Dimensions</label></dt>
@@ -346,12 +346,19 @@
 
         <dt><label for="edit_credit_line">Credit line</label></dt>
         <dd>
-          <input id="edit_credit_line" type="text" name="credit_line" class="inline-edit-input" maxlength="255" value="{{ d.get('credit_line', '') if use_draft else (obj.credit_line or '') }}">
+          <input id="edit_credit_line" type="text" name="credit_line" class="inline-edit-input" maxlength="255" value="{{ d.get('credit_line', '') if use_draft else (obj.credit_line or '') }}" {% if vocab_datalists and vocab_datalists.get('credit_line') %}list="vocab_list_credit_line"{% endif %}>
         </dd>
 
         <dt><label for="edit_keywords">Keywords</label></dt>
         <dd>
-          <input id="edit_keywords" type="text" name="keywords" class="inline-edit-input" maxlength="500" value="{{ d.get('keywords', '') if use_draft else (obj.keywords or '') }}">
+          <input id="edit_keywords" type="text" name="keywords" class="inline-edit-input" maxlength="500" value="{{ d.get('keywords', '') if use_draft else (obj.keywords or '') }}" {% if vocab_datalists and vocab_datalists.get('keywords') %}list="vocab_list_keywords"{% endif %}>
+          {% if vocab_datalists %}
+          {% for vf, vterms in vocab_datalists.items() %}
+          <datalist id="vocab_list_{{ vf|replace(':', '_') }}">
+            {% for vterm in vterms %}<option value="{{ vterm }}"></option>{% endfor %}
+          </datalist>
+          {% endfor %}
+          {% endif %}
         </dd>
 
         {% for defn in custom_defs %}
@@ -370,7 +377,8 @@
           {% elif defn.field_type == 'date' %}
           <input id="edit_cf_{{ defn.id }}" type="date" name="cf_{{ defn.id }}" class="inline-edit-input" value="{{ cf_val }}">
           {% else %}
-          <input id="edit_cf_{{ defn.id }}" type="text" name="cf_{{ defn.id }}" class="inline-edit-input" maxlength="1000" value="{{ cf_val }}">
+          {% set cf_vocab_key = 'custom:' ~ defn.id %}
+          <input id="edit_cf_{{ defn.id }}" type="text" name="cf_{{ defn.id }}" class="inline-edit-input" maxlength="1000" value="{{ cf_val }}" {% if vocab_datalists and vocab_datalists.get(cf_vocab_key) %}list="vocab_list_custom_{{ defn.id }}"{% endif %}>
           {% endif %}
         </dd>
         {% endfor %}
@@ -403,7 +411,7 @@
       <dt>Accession date</dt>
       <dd class="mono">{{ obj.accession_date.isoformat() if obj.accession_date else "—" }}</dd>
 
-      <dt>Object name</dt>
+      <dt>Object type</dt>
       <dd>{{ obj.object_type or "—" }}</dd>
 
       <dt>Maker / culture</dt>
@@ -562,17 +570,29 @@
               <th>Examiner</th>
               <th>Next check</th>
               <th>Notes / Actions</th>
+              <th>Attachments</th>
             </tr>
           </thead>
           <tbody>
             {% for rep in condition_reports %}
-            <tr>
+            <tr id="cr-{{ rep.id }}">
               <td class="mono" style="font-size:12px;">{{ rep.checked_date.isoformat() }}</td>
               <td>{{ rep.overall_condition }}</td>
               <td>{{ rep.priority }}</td>
               <td>{{ rep.examiner or "—" }}</td>
               <td class="mono" style="font-size:12px;">{{ rep.next_check_date.isoformat() if rep.next_check_date else "—" }}</td>
               <td style="white-space:pre-line;">{{ rep.summary_notes or "" }}{% if rep.recommended_actions %}<div style="font-size:12px;color:var(--text-secondary);">Action: {{ rep.recommended_actions }}</div>{% endif %}</td>
+              <td style="font-size:12px;">
+                {% if rep.documents %}
+                  <div style="display:flex;flex-direction:column;gap:4px;">
+                    {% for rdoc in rep.documents|sort(attribute='uploaded_at') %}
+                    <a href="/media/{{ rdoc.file_path }}" target="_blank" rel="noopener">{{ rdoc.title }}</a>
+                    {% endfor %}
+                  </div>
+                {% else %}
+                  <span style="color:var(--text-secondary);">—</span>
+                {% endif %}
+              </td>
             </tr>
             {% endfor %}
           </tbody>
@@ -705,9 +725,20 @@
             </select>
           </div>
         </div>
+        {% if enabled_modules.get('condition_reports') and condition_reports %}
+        <div class="form-group">
+          <label for="doc_condition_report_id">Associated condition log (optional)</label>
+          <select id="doc_condition_report_id" name="condition_report_id" class="form-control">
+            <option value="">— General object document —</option>
+            {% for rep in condition_reports %}
+            <option value="{{ rep.id }}">{{ rep.checked_date.isoformat() }} — {{ rep.overall_condition }}{% if rep.examiner %} ({{ rep.examiner }}){% endif %}</option>
+            {% endfor %}
+          </select>
+        </div>
+        {% endif %}
         <div style="display:flex;align-items:flex-end;gap:12px;flex-wrap:wrap;">
           <div class="form-group" style="flex:1;margin-bottom:0;min-width:220px;">
-            <label for="doc_file">File (PDF, Word, text, image)</label>
+            <label for="doc_file">File (PDF, Word, text, image — up to 250 MB)</label>
             <input id="doc_file" type="file" name="file" required class="form-control">
           </div>
           <button type="submit" class="btn btn-primary">Attach document</button>
@@ -734,10 +765,21 @@
           <tr>
             <td style="font-weight:500;">
               <a href="/media/{{ doc.file_path }}" target="_blank" rel="noopener">{{ doc.title }}</a>
+              {% if doc.condition_report %}
+              <div style="font-size:12px;font-weight:400;color:var(--text-secondary);">
+                Condition log: <a href="/objects/{{ obj.id }}?tab=condition#cr-{{ doc.condition_report.id }}">{{ doc.condition_report.checked_date.isoformat() }} ({{ doc.condition_report.overall_condition }})</a>
+              </div>
+              {% endif %}
             </td>
             <td>{{ doc.doc_type or "Other" }}</td>
             <td class="mono" style="font-size:12px;">{{ doc.original_filename }}</td>
-            <td>{{ (doc.file_size / 1024)|round(1) }} KB</td>
+            <td>
+              {% if doc.file_size >= 1048576 %}
+              {{ "%.2f"|format(doc.file_size / 1048576.0) }} MB
+              {% else %}
+              {{ (doc.file_size / 1024)|round(1) }} KB
+              {% endif %}
+            </td>
             <td style="font-size:12px;color:var(--text-secondary);">{{ doc.uploaded_at.strftime('%Y-%m-%d') }}</td>
             <td style="text-align:right;">
               {% if current_user.role != 'viewer' %}
@@ -969,7 +1011,7 @@
 
 {# Log Condition Report Modal #}
 <dialog id="add-condition-report-dialog" class="modal-dialog" aria-labelledby="add-cr-title">
-  <form method="post" action="/objects/{{ obj.id }}/condition-reports/new">
+  <form method="post" action="/objects/{{ obj.id }}/condition-reports/new" enctype="multipart/form-data">
     <div class="modal-header">
       <h2 id="add-cr-title">Log condition report</h2>
       <button type="button" class="btn btn-sm" onclick="document.getElementById('add-condition-report-dialog').close()">Close</button>
@@ -1014,6 +1056,17 @@
       <div class="form-group">
         <label for="cr_actions">Recommended actions</label>
         <textarea id="cr_actions" name="recommended_actions" class="form-control" rows="2"></textarea>
+      </div>
+      <div class="form-grid-2">
+        <div class="form-group">
+          <label for="cr_attachment">Attach condition report / document (optional)</label>
+          <input id="cr_attachment" type="file" name="attachment" class="form-control">
+          <div class="form-help">PDF, Word, or image up to 250 MB. Also appears in the Documents tab.</div>
+        </div>
+        <div class="form-group">
+          <label for="cr_attachment_title">Attachment title (optional)</label>
+          <input id="cr_attachment_title" type="text" name="attachment_title" class="form-control" maxlength="255" placeholder="Defaults to report date">
+        </div>
       </div>
       <label class="checkbox-card" style="margin-bottom:0;">
         <input type="checkbox" name="needs_conservation" value="true" {% if obj.needs_conservation %}checked{% endif %}>

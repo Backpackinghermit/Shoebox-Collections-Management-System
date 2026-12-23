@@ -539,9 +539,9 @@ def test_usability_polish_11_edits(client: TestClient, app_instance) -> None:
 
         west = db.execute(select(Location).where(Location.name == "West Wing")).scalar_one()
         west_id = west.id
-    client.post("/settings/fields/locations/create", data={"name": "Cabinet 4", "parent_id": str(west_id)})
-    fields_html = client.get("/settings/fields").text
-    assert "└─" in fields_html and "Cabinet 4" in fields_html
+    client.post("/settings/locations/create", data={"name": "Cabinet 4", "parent_id": str(west_id)})
+    locations_html = client.get("/settings/locations").text
+    assert "└─" in locations_html and "Cabinet 4" in locations_html
 
 
 def test_admin_only_typed_delete_and_deaccession_workflow(client: TestClient, app_instance) -> None:

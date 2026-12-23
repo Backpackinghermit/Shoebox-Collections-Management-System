@@ -57,14 +57,14 @@
         </div>
         <div class="form-group">
           <label for="object_type">Object type</label>
-          <input id="object_type" type="text" name="object_type" class="form-control" maxlength="120" value="{{ form_data.get('object_type') or '' }}" placeholder="e.g. Quilt, Ceramic, Document">
+          <input id="object_type" type="text" name="object_type" class="form-control" maxlength="120" value="{{ form_data.get('object_type') or '' }}" placeholder="e.g. Quilt, Ceramic, Document" {% if vocab_datalists and vocab_datalists.get('object_type') %}list="vocab_list_object_type"{% endif %}>
         </div>
       </div>
 
       <div class="form-grid-2">
         <div class="form-group">
           <label for="maker">Maker / culture</label>
-          <input id="maker" type="text" name="maker" class="form-control" maxlength="255" value="{{ form_data.get('maker') or '' }}" placeholder="e.g. Unknown, American">
+          <input id="maker" type="text" name="maker" class="form-control" maxlength="255" value="{{ form_data.get('maker') or '' }}" placeholder="e.g. Unknown, American" {% if vocab_datalists and vocab_datalists.get('maker') %}list="vocab_list_maker"{% endif %}>
         </div>
         <div class="form-group">
           <label for="date_display">Time Period/Circa</label>
@@ -76,7 +76,7 @@
       <div class="form-grid-2">
         <div class="form-group">
           <label for="medium">Materials / medium</label>
-          <input id="medium" type="text" name="medium" class="form-control" maxlength="500" value="{{ form_data.get('medium') or '' }}" placeholder="e.g. Cotton, indigo dye">
+          <input id="medium" type="text" name="medium" class="form-control" maxlength="500" value="{{ form_data.get('medium') or '' }}" placeholder="e.g. Cotton, indigo dye" {% if vocab_datalists and vocab_datalists.get('medium') %}list="vocab_list_medium"{% endif %}>
         </div>
         <div class="form-group">
           <label for="dimensions">Dimensions</label>
@@ -108,11 +108,11 @@
       <div class="form-grid-2">
         <div class="form-group">
           <label for="credit_line">Credit line</label>
-          <input id="credit_line" type="text" name="credit_line" class="form-control" maxlength="255" value="{{ form_data.get('credit_line') or '' }}" placeholder="e.g. Gift of the Estate of…">
+          <input id="credit_line" type="text" name="credit_line" class="form-control" maxlength="255" value="{{ form_data.get('credit_line') or '' }}" placeholder="e.g. Gift of the Estate of…" {% if vocab_datalists and vocab_datalists.get('credit_line') %}list="vocab_list_credit_line"{% endif %}>
         </div>
         <div class="form-group">
           <label for="keywords">Keywords (comma-separated)</label>
-          <input id="keywords" type="text" name="keywords" class="form-control" maxlength="500" value="{{ form_data.get('keywords') or '' }}" placeholder="e.g. textile, bedding, pieced">
+          <input id="keywords" type="text" name="keywords" class="form-control" maxlength="500" value="{{ form_data.get('keywords') or '' }}" placeholder="e.g. textile, bedding, pieced" {% if vocab_datalists and vocab_datalists.get('keywords') %}list="vocab_list_keywords"{% endif %}>
         </div>
       </div>
 
@@ -123,6 +123,13 @@
 
       <div class="form-group">
         <label for="notes">Notes</label>
+        {% if vocab_datalists %}
+        {% for vf, vterms in vocab_datalists.items() %}
+        <datalist id="vocab_list_{{ vf|replace(':', '_') }}">
+          {% for vterm in vterms %}<option value="{{ vterm }}"></option>{% endfor %}
+        </datalist>
+        {% endfor %}
+        {% endif %}
         <textarea id="notes" name="notes" class="form-control" rows="2">{{ form_data.get('notes') or '' }}</textarea>
       </div>
 
@@ -146,7 +153,8 @@
             {% elif defn.field_type == 'date' %}
             <input id="cf_{{ defn.id }}" type="date" name="cf_{{ defn.id }}" class="form-control" value="{{ cf_val }}">
             {% else %}
-            <input id="cf_{{ defn.id }}" type="text" name="cf_{{ defn.id }}" class="form-control" maxlength="1000" value="{{ cf_val }}">
+            {% set cf_vocab_key = 'custom:' ~ defn.id %}
+            <input id="cf_{{ defn.id }}" type="text" name="cf_{{ defn.id }}" class="form-control" maxlength="1000" value="{{ cf_val }}" {% if vocab_datalists and vocab_datalists.get(cf_vocab_key) %}list="vocab_list_custom_{{ defn.id }}"{% endif %}>
             {% endif %}
           </div>
           {% endfor %}

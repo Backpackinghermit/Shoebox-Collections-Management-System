@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date, timedelta
 from urllib.parse import urlencode
 
-from fastapi import APIRouter, Depends, Form, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
@@ -14,6 +14,7 @@ from app.models import CollectionObject, ConditionReport, User
 from app.modules import get_enabled_modules, is_module_enabled
 from app.security import get_db, require_editor, require_user
 from app.services.audit_service import log_audit_event
+from app.services.media_service import add_object_document_from_upload
 from app.services.setup_service import get_setting, is_setup_completed
 
 router = APIRouter()
@@ -32,7 +33,8 @@ def _parse_date(raw: str | None) -> date | None:
 
 
 @router.post("/objects/{object_id}/condition-reports/new")
-def add_condition_report_route(
+async def add_condition_report_route(
+    request: Request,
     object_id: int,
     checked_date: str = Form(""),
     overall_condition: str = Form(...),
@@ -42,6 +44,8 @@ def add_condition_report_route(
     priority: str = Form("Low"),
     next_check_date: str = Form(""),
     needs_conservation: str | None = Form(None),
+    attachment: UploadFile | None = File(None),
+    attachment_title: str = Form(""),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_editor),
 ):
@@ -71,6 +75,7 @@ def add_condition_report_route(
         created_by=current_user.id,
     )
     db.add(rep)
+    db.flush()
     # Keep the object's current condition fields in sync with the latest report
     obj.condition = rep.overall_condition
     if rep.summary_notes:
@@ -87,7 +92,36 @@ def add_condition_report_route(
         action="update",
         summary=f"Logged condition report ({rep.overall_condition}) on {obj.accession_number}",
     )
-    db.commit()
+
+    saved_doc_path = None
+    if attachment is not None and (attachment.filename or "").strip():
+        try:
+            doc = await add_object_document_from_upload(
+                db,
+                request.app.state.config,
+                obj=obj,
+                upload_file=attachment,
+                title=(attachment_title or "").strip() or f"Condition report ({chk_dt.isoformat()})",
+                doc_type="Condition report",
+                condition_report_id=rep.id,
+                user=current_user,
+                auto_commit=False,
+            )
+            saved_doc_path = request.app.state.config.media_dir / doc.file_path
+        except ValueError as exc:
+            db.rollback()
+            return RedirectResponse(
+                url=f"/objects/{object_id}?tab=condition&{urlencode({'err': str(exc)})}",
+                status_code=303,
+            )
+
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        if saved_doc_path is not None:
+            saved_doc_path.unlink(missing_ok=True)
+        raise
     return RedirectResponse(url=f"/objects/{object_id}?tab=condition&msg=saved", status_code=303)
 
 

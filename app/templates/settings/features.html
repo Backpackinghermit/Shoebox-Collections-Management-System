@@ -22,6 +22,40 @@
       <div class="alert alert-error" role="alert" style="margin:0;">{{ error_message }}</div>
       {% endif %}
 
+      {# Starter Preset Cards #}
+      <section aria-labelledby="presets-heading">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;flex-wrap:wrap;">
+          <h2 id="presets-heading" class="detail-section-title" style="font-size:17px;margin:0;">Quick presets</h2>
+          {% if not active_preset %}
+          <span class="chip">Custom mix</span>
+          {% endif %}
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px;">
+          {% for preset in module_presets %}
+          {% set is_current = (active_preset == preset.key) %}
+          <form method="post" action="/settings/features/preset/{{ preset.key }}" style="margin:0;">
+            <button
+              type="submit"
+              class="checkbox-card"
+              style="width:100%;height:100%;text-align:left;cursor:pointer;background:var(--surface);margin:0;align-items:flex-start;{% if is_current %}border-color:var(--accent);box-shadow:0 0 0 1px var(--accent);{% endif %}"
+            >
+              <div style="flex:1;">
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-weight:600;color:var(--text);">
+                  <span>{{ preset.label }}</span>
+                  {% if is_current %}
+                  <span class="chip active" style="font-size:10px;padding:1px 6px;">Active</span>
+                  {% elif preset.badge %}
+                  <span class="chip" style="font-size:10px;padding:1px 6px;">{{ preset.badge }}</span>
+                  {% endif %}
+                </div>
+                <div class="form-help" style="margin-top:3px;">{{ preset.description }}</div>
+              </div>
+            </button>
+          </form>
+          {% endfor %}
+        </div>
+      </section>
+
       <div class="feature-list">
         {% for row in feature_rows %}
         {% set mod = row.definition %}

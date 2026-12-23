@@ -1,0 +1,486 @@
+{% extends "base.html" %}
+{% set hide_tabs = True %}
+{% block title %}Vocabularies — {{ institution_name or "Shoebox" }}{% endblock %}
+
+{% block content %}
+<div class="workspace-main">
+  {% include "settings/_sidebar.html" %}
+
+  <main class="content-area" style="padding:28px 40px;">
+    <div style="max-width:1040px;display:flex;flex-direction:column;gap:22px;">
+      <div style="display:flex;align-items:flex-end;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+        <div>
+          <h1 class="object-title" style="font-size:30px;margin-bottom:6px;">Controlled vocabularies</h1>
+          <p style="margin:0;color:var(--text-secondary);font-size:15px;">
+            Manage approved terms, hierarchies, and synonyms used for autocomplete and cleanup across object records.
+          </p>
+        </div>
+        <button type="button" class="btn btn-primary" onclick="document.getElementById('new-vocab-dialog').showModal()">+ New vocabulary</button>
+      </div>
+
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;" role="navigation" aria-label="Vocabularies">
+        {% for v in vocab_list %}
+        <a
+          href="/vocabularies?id={{ v.id }}"
+          class="chip {% if selected and selected.id == v.id %}active{% endif %}"
+          style="text-decoration:none;padding:6px 12px;font-size:13px;"
+        >
+          {{ v.name }} <span class="mono" style="opacity:0.75;margin-left:4px;">{{ v.term_count }}</span>
+        </a>
+        {% endfor %}
+      </div>
+      {% if flash_message %}
+      <div class="alert alert-success" role="status" style="margin:0;">{{ flash_message }}</div>
+      {% endif %}
+      {% if error_message %}
+      <div class="alert alert-error" role="alert" style="margin:0;">{{ error_message }}</div>
+      {% endif %}
+
+      {% if selected and selected_meta %}
+      <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap;">
+        <div>
+          <h1 class="object-title" style="font-size:28px;margin:0;">{{ selected.name }}</h1>
+          {% if selected.description %}
+          <p style="margin:6px 0 0;color:var(--text-secondary);font-size:14px;max-width:680px;">{{ selected.description }}</p>
+          {% endif %}
+        </div>
+
+        {% if current_user.role != 'viewer' %}
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button type="button" class="btn btn-primary" onclick="document.getElementById('add-term-dialog').showModal()">+ Add term</button>
+          <button type="button" class="btn" onclick="document.getElementById('import-csv-dialog').showModal()">Import CSV</button>
+          <button type="button" class="btn" onclick="document.getElementById('edit-vocab-dialog').showModal()">Settings</button>
+        </div>
+        {% endif %}
+      </div>
+
+      {# Filter terms bar #}
+      <form method="get" action="/vocabularies" style="display:flex;gap:8px;align-items:center;max-width:460px;">
+        <input type="hidden" name="id" value="{{ selected.id }}">
+        <input
+          type="search"
+          name="q"
+          class="form-control"
+          value="{{ filter_q or '' }}"
+          placeholder="Filter approved terms, codes, or synonyms…"
+          aria-label="Filter vocabulary terms"
+        >
+        <button type="submit" class="btn">Filter</button>
+        {% if filter_q %}
+        <a href="/vocabularies?id={{ selected.id }}" class="btn">Clear</a>
+        {% endif %}
+      </form>
+
+      {# Approved Terms Table #}
+      <section aria-labelledby="approved-terms-heading">
+        <h2 id="approved-terms-heading" class="detail-section-title" style="font-size:18px;margin-bottom:10px;">
+          Approved terms ({{ terms|length }})
+        </h2>
+        {% if terms %}
+        <div class="spreadsheet-wrap" style="margin:0;">
+          <table class="spreadsheet-table" style="min-width:680px;">
+            <thead>
+              <tr>
+                <th>Preferred term</th>
+                <th>Code</th>
+                <th>Synonyms</th>
+                <th style="text-align:right;">Uses</th>
+                {% if current_user.role != 'viewer' %}
+                <th style="text-align:right;">Actions</th>
+                {% endif %}
+              </tr>
+            </thead>
+            <tbody>
+              {% for t in terms %}
+              <tr>
+                <td>
+                  <div style="padding-left:{{ t.depth * 18 }}px;display:flex;align-items:center;gap:6px;">
+                    {% if t.depth > 0 %}<span style="color:var(--text-secondary);">└</span>{% endif %}
+                    <span style="font-weight:600;{% if not t.is_active %}opacity:0.55;text-decoration:line-through;{% endif %}">{{ t.term }}</span>
+                  </div>
+                  {% if t.scope_note %}
+                  <div style="padding-left:{{ t.depth * 18 }}px;font-size:12px;color:var(--text-secondary);">{{ t.scope_note }}</div>
+                  {% endif %}
+                </td>
+                <td class="mono" style="font-size:12px;color:var(--text-secondary);">{{ t.code or "—" }}</td>
+                <td style="font-size:13px;color:var(--text-secondary);">{{ t.synonyms or "—" }}</td>
+                <td class="mono" style="text-align:right;font-size:13px;">{{ t.usage_count }}</td>
+                {% if current_user.role != 'viewer' %}
+                <td style="text-align:right;white-space:nowrap;">
+                  <button
+                    type="button"
+                    class="btn btn-sm"
+                    data-id="{{ t.id }}"
+                    data-term="{{ t.term }}"
+                    data-parent-id="{{ t.parent_id or '' }}"
+                    data-code="{{ t.code or '' }}"
+                    data-synonyms="{{ t.synonyms or '' }}"
+                    data-scope-note="{{ t.scope_note or '' }}"
+                    data-active="{{ 'true' if t.is_active else 'false' }}"
+                    onclick="openEditTermModal(this.dataset)"
+                  >Edit</button>
+                  <form method="post" action="/vocabularies/{{ selected.id }}/terms/{{ t.id }}/delete" style="display:inline;" onsubmit="return confirm('Delete this term? Existing object text values will stay unchanged.');">
+                    <button type="submit" class="btn btn-sm btn-danger">Delete</button>
+                  </form>
+                </td>
+                {% endif %}
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% else %}
+        <div class="card" style="color:var(--text-secondary);">
+          {% if filter_q %}
+          No approved terms match “{{ filter_q }}”.
+          {% else %}
+          No approved terms yet. Add terms manually, import a CSV list (e.g. Chenhall Nomenclature), or adopt existing values below.
+          {% endif %}
+        </div>
+        {% endif %}
+      </section>
+
+      {# Uncontrolled Values Cleanup Panel #}
+      {% if selected_meta.target_field_label %}
+      <section aria-labelledby="uncontrolled-heading" class="card">
+        <div style="margin-bottom:10px;">
+          <h2 id="uncontrolled-heading" class="detail-section-title" style="font-size:17px;margin:0 0 4px;">
+            Uncontrolled values found in objects ({{ uncontrolled|length }})
+          </h2>
+          <p class="form-help" style="margin:0;">
+            Values currently stored in <strong>{{ selected_meta.target_field_label }}</strong> that don’t match an approved term yet.
+            Adopt a value as a new approved term, or merge it into an existing term across all matching objects in one audited step.
+          </p>
+        </div>
+
+        {% if uncontrolled %}
+        <div class="spreadsheet-wrap" style="margin:0;">
+          <table class="spreadsheet-table" style="min-width:600px;">
+            <thead>
+              <tr>
+                <th>Current value in objects</th>
+                <th style="text-align:right;">Objects</th>
+                {% if current_user.role != 'viewer' %}
+                <th style="text-align:right;">Cleanup</th>
+                {% endif %}
+              </tr>
+            </thead>
+            <tbody>
+              {% for u in uncontrolled %}
+              <tr>
+                <td class="mono" style="font-size:13px;">{{ u.value }}</td>
+                <td class="mono" style="text-align:right;font-size:13px;">{{ u.count }}</td>
+                {% if current_user.role != 'viewer' %}
+                <td style="text-align:right;white-space:nowrap;">
+                  <form method="post" action="/vocabularies/{{ selected.id }}/adopt" style="display:inline;">
+                    <input type="hidden" name="source_value" value="{{ u.value }}">
+                    <button type="submit" class="btn btn-sm">Adopt as term</button>
+                  </form>
+                  {% if all_terms_for_parent %}
+                  <button
+                    type="button"
+                    class="btn btn-sm"
+                    data-value="{{ u.value }}"
+                    data-count="{{ u.count }}"
+                    onclick="openMergeModal(this.dataset.value, this.dataset.count)"
+                  >Merge into…</button>
+                  {% endif %}
+                </td>
+                {% endif %}
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% else %}
+        <div style="font-size:13px;color:var(--text-secondary);">
+          Every existing value in <strong>{{ selected_meta.target_field_label }}</strong> matches an approved term.
+        </div>
+        {% endif %}
+      </section>
+      {% endif %}
+      {% else %}
+      <div class="card" style="color:var(--text-secondary);">
+        No vocabularies exist yet. Click <strong>+ New</strong> to create one.
+      </div>
+      {% endif %}
+    </div>
+  </main>
+</div>
+
+{% if current_user.role != 'viewer' %}
+{# New Vocabulary Modal #}
+<dialog id="new-vocab-dialog" class="modal-dialog" style="max-width:520px;">
+  <form method="post" action="/vocabularies/new">
+    <div class="modal-header">
+      <h2>New vocabulary</h2>
+      <button type="button" class="btn btn-sm" onclick="document.getElementById('new-vocab-dialog').close()">Close</button>
+    </div>
+    <div class="modal-body" style="display:flex;flex-direction:column;gap:12px;">
+      <div class="form-group" style="margin:0;">
+        <label for="nv_name">Name *</label>
+        <input id="nv_name" type="text" name="name" class="form-control" required maxlength="120" placeholder="e.g. Cultural Affiliation">
+      </div>
+      <label style="display:flex;align-items:center;gap:8px;font-size:13px;">
+        <input type="checkbox" id="nv_create_cf" name="create_custom_field" value="true" onchange="document.getElementById('nv_field').disabled = this.checked;">
+        <span>Also create a new custom text field on objects for this vocabulary</span>
+      </label>
+      <div class="form-grid-2">
+        <div class="form-group" style="margin:0;">
+          <label for="nv_field">Linked object field</label>
+          <select id="nv_field" name="target_field" class="form-control">
+            <option value="">— Reference list only (not shown on objects) —</option>
+            {% for fk, flabel, _ in controlled_fields %}
+            {% set owner = linked_field_owners.get(fk) if linked_field_owners else None %}
+            <option value="{{ fk }}" {% if owner %}disabled{% endif %}>{{ flabel }}{% if owner %} (linked to {{ owner[1] }}){% endif %}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="form-group" style="margin:0;">
+          <label for="nv_mode">Mode</label>
+          <select id="nv_mode" name="mode" class="form-control">
+            <option value="suggested" selected>Suggested (autocomplete)</option>
+            <option value="strict">Strict (approved terms only)</option>
+          </select>
+        </div>
+      </div>
+      <div class="form-group" style="margin:0;">
+        <label for="nv_desc">Description</label>
+        <textarea id="nv_desc" name="description" class="form-control" rows="2"></textarea>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button type="button" class="btn" onclick="document.getElementById('new-vocab-dialog').close()">Cancel</button>
+      <button type="submit" class="btn btn-primary">Create vocabulary</button>
+    </div>
+  </form>
+</dialog>
+
+{% if selected %}
+{# Edit Vocabulary Settings Modal #}
+<dialog id="edit-vocab-dialog" class="modal-dialog" style="max-width:520px;">
+  <form method="post" action="/vocabularies/{{ selected.id }}/edit">
+    <div class="modal-header">
+      <h2>Vocabulary settings</h2>
+      <button type="button" class="btn btn-sm" onclick="document.getElementById('edit-vocab-dialog').close()">Close</button>
+    </div>
+    <div class="modal-body" style="display:flex;flex-direction:column;gap:12px;">
+      <div class="form-group" style="margin:0;">
+        <label for="ev_name">Name *</label>
+        <input id="ev_name" type="text" name="name" class="form-control" required maxlength="120" value="{{ selected.name }}">
+      </div>
+      <div class="form-grid-2">
+        <div class="form-group" style="margin:0;">
+          <label for="ev_field">Linked object field</label>
+          <select id="ev_field" name="target_field" class="form-control">
+            <option value="">— Reference list only (not shown on objects) —</option>
+            {% for fk, flabel, _ in controlled_fields %}
+            {% set owner = linked_field_owners.get(fk) if linked_field_owners else None %}
+            {% set taken_by_other = owner and owner[0] != selected.id %}
+            <option value="{{ fk }}" {% if selected.target_field == fk %}selected{% endif %} {% if taken_by_other %}disabled{% endif %}>{{ flabel }}{% if taken_by_other %} (linked to {{ owner[1] }}){% endif %}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="form-group" style="margin:0;">
+          <label for="ev_mode">Mode</label>
+          <select id="ev_mode" name="mode" class="form-control">
+            <option value="suggested" {% if selected.mode != 'strict' %}selected{% endif %}>Suggested (autocomplete)</option>
+            <option value="strict" {% if selected.mode == 'strict' %}selected{% endif %}>Strict (approved terms only)</option>
+          </select>
+        </div>
+      </div>
+      <div class="form-group" style="margin:0;">
+        <label for="ev_desc">Description</label>
+        <textarea id="ev_desc" name="description" class="form-control" rows="2">{{ selected.description or '' }}</textarea>
+      </div>
+    </div>
+    <div class="modal-footer" style="justify-content:space-between;">
+      <button
+        type="submit"
+        class="btn btn-danger"
+        formaction="/vocabularies/{{ selected.id }}/delete"
+        onclick="return confirm('Delete this vocabulary and all its terms? Object text values will stay unchanged.');"
+      >Delete vocabulary</button>
+      <div style="display:flex;gap:8px;">
+        <button type="button" class="btn" onclick="document.getElementById('edit-vocab-dialog').close()">Cancel</button>
+        <button type="submit" class="btn btn-primary">Save settings</button>
+      </div>
+    </div>
+  </form>
+</dialog>
+
+{# Add Term Modal #}
+<dialog id="add-term-dialog" class="modal-dialog" style="max-width:540px;">
+  <form method="post" action="/vocabularies/{{ selected.id }}/terms">
+    <div class="modal-header">
+      <h2>Add term to {{ selected.name }}</h2>
+      <button type="button" class="btn btn-sm" onclick="document.getElementById('add-term-dialog').close()">Close</button>
+    </div>
+    <div class="modal-body" style="display:flex;flex-direction:column;gap:12px;">
+      <div class="form-group" style="margin:0;">
+        <label for="at_term">Preferred term *</label>
+        <input id="at_term" type="text" name="term" class="form-control" required maxlength="200" placeholder="e.g. Quilt">
+      </div>
+      <div class="form-grid-2">
+        <div class="form-group" style="margin:0;">
+          <label for="at_parent">Parent term (optional)</label>
+          <select id="at_parent" name="parent_id" class="form-control">
+            <option value="">— Top-level term —</option>
+            {% for p in all_terms_for_parent %}
+            <option value="{{ p.id }}">{{ p.full_path }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="form-group" style="margin:0;">
+          <label for="at_code">Standard code (optional)</label>
+          <input id="at_code" type="text" name="code" class="form-control mono" maxlength="80" placeholder="e.g. AAT 300161001">
+        </div>
+      </div>
+      <div class="form-group" style="margin:0;">
+        <label for="at_syn">Synonyms / alternate terms (comma-separated)</label>
+        <input id="at_syn" type="text" name="synonyms" class="form-control" maxlength="500" placeholder="e.g. bedcover, patchwork quilt">
+      </div>
+      <div class="form-group" style="margin:0;">
+        <label for="at_note">Scope note / definition</label>
+        <textarea id="at_note" name="scope_note" class="form-control" rows="2"></textarea>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button type="button" class="btn" onclick="document.getElementById('add-term-dialog').close()">Cancel</button>
+      <button type="submit" class="btn btn-primary">Add term</button>
+    </div>
+  </form>
+</dialog>
+
+{# Edit Term Modal #}
+<dialog id="edit-term-dialog" class="modal-dialog" style="max-width:540px;">
+  <form id="edit-term-form" method="post" action="">
+    <div class="modal-header">
+      <h2>Edit term</h2>
+      <button type="button" class="btn btn-sm" onclick="document.getElementById('edit-term-dialog').close()">Close</button>
+    </div>
+    <div class="modal-body" style="display:flex;flex-direction:column;gap:12px;">
+      <div class="form-group" style="margin:0;">
+        <label for="et_term">Preferred term *</label>
+        <input id="et_term" type="text" name="term" class="form-control" required maxlength="200">
+      </div>
+      <div class="form-grid-2">
+        <div class="form-group" style="margin:0;">
+          <label for="et_parent">Parent term</label>
+          <select id="et_parent" name="parent_id" class="form-control">
+            <option value="">— Top-level term —</option>
+            {% for p in all_terms_for_parent %}
+            <option value="{{ p.id }}">{{ p.full_path }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="form-group" style="margin:0;">
+          <label for="et_code">Standard code</label>
+          <input id="et_code" type="text" name="code" class="form-control mono" maxlength="80">
+        </div>
+      </div>
+      <div class="form-group" style="margin:0;">
+        <label for="et_syn">Synonyms (comma-separated)</label>
+        <input id="et_syn" type="text" name="synonyms" class="form-control" maxlength="500">
+      </div>
+      <div class="form-group" style="margin:0;">
+        <label for="et_note">Scope note</label>
+        <textarea id="et_note" name="scope_note" class="form-control" rows="2"></textarea>
+      </div>
+      <div class="form-group" style="margin:0;">
+        <label for="et_active">Status</label>
+        <select id="et_active" name="is_active" class="form-control">
+          <option value="true">Active</option>
+          <option value="false">Inactive (hidden from autocomplete)</option>
+        </select>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button type="button" class="btn" onclick="document.getElementById('edit-term-dialog').close()">Cancel</button>
+      <button type="submit" class="btn btn-primary">Save changes</button>
+    </div>
+  </form>
+</dialog>
+
+{# Import CSV Modal #}
+<dialog id="import-csv-dialog" class="modal-dialog" style="max-width:520px;">
+  <form method="post" action="/vocabularies/{{ selected.id }}/import" enctype="multipart/form-data">
+    <div class="modal-header">
+      <h2>Import terms from CSV</h2>
+      <button type="button" class="btn btn-sm" onclick="document.getElementById('import-csv-dialog').close()">Close</button>
+    </div>
+    <div class="modal-body" style="display:flex;flex-direction:column;gap:12px;">
+      <p class="form-help" style="margin:0;">
+        Required column: <span class="mono">term</span> (or <span class="mono">preferred_term</span> / <span class="mono">name</span>).
+        Optional columns: <span class="mono">parent</span>, <span class="mono">code</span>, <span class="mono">synonyms</span>, <span class="mono">scope_note</span>.
+        Duplicate terms are skipped automatically.
+      </p>
+      <div class="form-group" style="margin:0;">
+        <label for="vocab_csv_file">CSV file *</label>
+        <input id="vocab_csv_file" type="file" name="file" accept=".csv,text/csv" required class="form-control">
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button type="button" class="btn" onclick="document.getElementById('import-csv-dialog').close()">Cancel</button>
+      <button type="submit" class="btn btn-primary">Import terms</button>
+    </div>
+  </form>
+</dialog>
+
+{# Merge Uncontrolled Value Modal #}
+<dialog id="merge-term-dialog" class="modal-dialog" style="max-width:520px;">
+  <form method="post" action="/vocabularies/{{ selected.id }}/merge">
+    <div class="modal-header">
+      <h2>Merge uncontrolled value</h2>
+      <button type="button" class="btn btn-sm" onclick="document.getElementById('merge-term-dialog').close()">Close</button>
+    </div>
+    <div class="modal-body" style="display:flex;flex-direction:column;gap:12px;">
+      <input type="hidden" id="merge_source_input" name="source_value" value="">
+      <p style="margin:0;font-size:14px;color:var(--text-secondary);">
+        Replace <strong id="merge_source_label" class="mono"></strong> on <strong id="merge_source_count"></strong> object(s) with:
+      </p>
+      <div class="form-group" style="margin:0;">
+        <label for="merge_target_id">Approved term *</label>
+        <select id="merge_target_id" name="target_term_id" class="form-control" required>
+          {% for p in all_terms_for_parent %}
+          <option value="{{ p.id }}">{{ p.full_path }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <label style="display:flex;align-items:center;gap:8px;font-size:13px;">
+        <input type="checkbox" name="save_as_synonym" value="true" checked>
+        <span>Save the old spelling as a synonym so searches still find it</span>
+      </label>
+    </div>
+    <div class="modal-footer">
+      <button type="button" class="btn" onclick="document.getElementById('merge-term-dialog').close()">Cancel</button>
+      <button type="submit" class="btn btn-primary">Merge values</button>
+    </div>
+  </form>
+</dialog>
+{% endif %}
+{% endif %}
+
+<script>
+  function openEditTermModal(ds) {
+    const vocabId = {{ selected.id if selected else 0 }};
+    const form = document.getElementById("edit-term-form");
+    form.action = "/vocabularies/" + vocabId + "/terms/" + ds.id + "/edit";
+    document.getElementById("et_term").value = ds.term || "";
+    document.getElementById("et_parent").value = ds.parentId || "";
+    document.getElementById("et_code").value = ds.code || "";
+    document.getElementById("et_syn").value = ds.synonyms || "";
+    document.getElementById("et_note").value = ds.scopeNote || "";
+    document.getElementById("et_active").value = ds.active === "false" ? "false" : "true";
+    document.getElementById("edit-term-dialog").showModal();
+  }
+  function openMergeModal(val, count) {
+    document.getElementById("merge_source_input").value = val;
+    document.getElementById("merge_source_label").textContent = val;
+    document.getElementById("merge_source_count").textContent = count;
+    document.getElementById("merge-term-dialog").showModal();
+  }
+</script>
+{% endblock %}
+
+{% block footer_left %}<span>Settings · Vocabularies</span>{% endblock %}

@@ -47,7 +47,7 @@ CORE_IMPORT_FIELDS: list[tuple[str, str, int | None]] = [
     ("core:accession_number", "Accession # (Required)", 100),
     ("core:accession_date", "Accession date", 30),
     ("core:title", "Title (Required)", 255),
-    ("core:object_type", "Object name / category", 120),
+    ("core:object_type", "Object type", 120),
     ("core:maker", "Maker / culture", 255),
     ("core:date_display", "Date", 120),
     ("core:medium", "Materials / medium", 500),

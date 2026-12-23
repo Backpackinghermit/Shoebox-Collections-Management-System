@@ -19,7 +19,7 @@ from app.models import (
     UserSession,
     utcnow,
 )
-from app.modules import MODULE_REGISTRY
+from app.modules import MODULE_PRESETS, MODULE_REGISTRY
 from app.security import hash_password
 from app.services.audit_service import log_audit_event
 from app.services.backup_service import create_backup_to_folder, prune_old_backups
@@ -565,6 +565,48 @@ def toggle_feature_module(
     db.commit()
     db.refresh(flag)
     return flag
+
+
+def apply_feature_preset(
+    db: Session,
+    *,
+    preset_key: str,
+    actor: User,
+) -> str:
+    """Apply a named starter preset by updating all optional module visibility flags."""
+    preset = next((p for p in MODULE_PRESETS if p.key == preset_key), None)
+    if preset is None:
+        raise LookupError(f"Unknown feature preset '{preset_key}'.")
+
+    target_on = set(preset.enabled_modules)
+    now = utcnow()
+    for mod_key in MODULE_REGISTRY.modules.keys():
+        flag = db.get(FeatureFlag, mod_key)
+        should_enable = mod_key in target_on
+        if flag is None:
+            db.add(
+                FeatureFlag(
+                    module_key=mod_key,
+                    enabled=should_enable,
+                    updated_at=now,
+                    updated_by=actor.id,
+                )
+            )
+        else:
+            flag.enabled = should_enable
+            flag.updated_at = now
+            flag.updated_by = actor.id
+
+    log_audit_event(
+        db,
+        user=actor,
+        entity_type="feature_flag",
+        entity_id=f"preset:{preset.key}",
+        action="apply_preset",
+        summary=f"Applied feature preset '{preset.label}' by {actor.username}",
+    )
+    db.commit()
+    return preset.label
 
 
 def erase_module_data_with_backup(

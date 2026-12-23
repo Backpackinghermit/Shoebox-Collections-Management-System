@@ -213,10 +213,14 @@ class ObjectDocument(Base):
     mime_type: Mapped[str] = mapped_column(String(100), nullable=False)
     file_size: Mapped[int] = mapped_column(Integer, nullable=False)
     sha256: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
+    condition_report_id: Mapped[int | None] = mapped_column(
+        ForeignKey("condition_reports.id", ondelete="SET NULL"), index=True, nullable=True
+    )
     uploaded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
     uploaded_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
 
     obj: Mapped[CollectionObject] = relationship(back_populates="documents")
+    condition_report: Mapped[ConditionReport | None] = relationship(back_populates="documents")
 
 
 class ObjectList(Base):
@@ -416,3 +420,45 @@ class ConditionReport(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
     obj: Mapped[CollectionObject] = relationship(back_populates="condition_reports")
+    documents: Mapped[list[ObjectDocument]] = relationship(back_populates="condition_report")
+
+
+class Vocabulary(Base):
+    __tablename__ = "vocabularies"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    vocab_key: Mapped[str] = mapped_column(String(80), unique=True, index=True, nullable=False)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    target_field: Mapped[str | None] = mapped_column(String(80), index=True, nullable=True)
+    mode: Mapped[str] = mapped_column(String(20), default="suggested", nullable=False)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    sort_order: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+    terms: Mapped[list[VocabularyTerm]] = relationship(
+        back_populates="vocabulary", cascade="all, delete-orphan"
+    )
+
+
+class VocabularyTerm(Base):
+    __tablename__ = "vocabulary_terms"
+    __table_args__ = (
+        UniqueConstraint("vocabulary_id", "term", name="uq_vocabulary_term"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    vocabulary_id: Mapped[int] = mapped_column(
+        ForeignKey("vocabularies.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    term: Mapped[str] = mapped_column(String(200), index=True, nullable=False)
+    parent_id: Mapped[int | None] = mapped_column(
+        ForeignKey("vocabulary_terms.id", ondelete="SET NULL"), index=True, nullable=True
+    )
+    code: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    synonyms: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    scope_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+    vocabulary: Mapped[Vocabulary] = relationship(back_populates="terms")
+    parent: Mapped[VocabularyTerm | None] = relationship(remote_side=[id], foreign_keys=[parent_id])

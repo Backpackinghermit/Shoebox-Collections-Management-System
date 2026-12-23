@@ -19,7 +19,7 @@ from fastapi.templating import Jinja2Templates
 from app.config import AppConfig, get_bundle_root, load_config
 from app.database import create_db_engine, create_session_factory
 from app.modules import OPTIONAL_MODULES
-from app.routers import accessions, auth, condition_checks, exhibitions, imports, loans, objects, recent, reports, settings, setup
+from app.routers import accessions, auth, condition_checks, exhibitions, imports, loans, objects, recent, reports, settings, setup, vocabularies
 from app.security import LoginRateLimiter, hash_password, resolve_session_user
 from app.services.backup_service import BackupScheduler
 from app.services.network_service import is_request_host_and_origin_allowed
@@ -236,6 +236,7 @@ def create_app(
     app.include_router(loans.router)
     app.include_router(accessions.router)
     app.include_router(condition_checks.router)
+    app.include_router(vocabularies.router)
     app.include_router(recent.router)
     app.include_router(imports.router)
     app.include_router(reports.router)

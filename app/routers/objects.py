@@ -11,7 +11,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
-from app.models import CollectionObject, ObjectDocument, ObjectImage, ObjectList, User
+from app.models import CollectionObject, ConditionReport, ObjectDocument, ObjectImage, ObjectList, User
 from app.modules import MODULE_REGISTRY, get_enabled_modules, is_module_enabled
 from app.security import get_db, get_optional_user, require_admin, require_editor, require_user
 from app.services.audit_service import list_entity_audit_logs, log_audit_event
@@ -29,7 +29,7 @@ from app.services.location_service import (
     move_object_location,
 )
 from app.services.media_service import (
-    add_object_document,
+    add_object_document_from_upload,
     add_object_image,
     delete_object_document,
     delete_object_image,
@@ -61,6 +61,7 @@ from app.services.object_service import (
     update_object_status_inline,
 )
 from app.services.setup_service import get_setting, is_setup_completed, set_setting
+from app.services.vocabulary_service import get_object_field_datalist_terms
 
 router = APIRouter()
 
@@ -706,11 +707,18 @@ def new_object_page(
         return RedirectResponse(url="/setup", status_code=303)
 
     custom_defs = list_custom_field_definitions(db)
+    base_ctx = _base_context(db, current_user)
+    vocab_datalists = (
+        get_object_field_datalist_terms(db)
+        if base_ctx["enabled_modules"].get("vocabularies")
+        else {}
+    )
     return request.app.state.templates.TemplateResponse(
         request,
         "objects/new.html",
         {
-            **_base_context(db, current_user),
+            **base_ctx,
+            "vocab_datalists": vocab_datalists,
             "locations": list_active_locations(db),
             "status_options": DEFAULT_STATUS_OPTIONS,
             "condition_options": DEFAULT_CONDITION_OPTIONS,
@@ -778,11 +786,18 @@ async def create_object_route(
                 )
         return RedirectResponse(url=f"/objects/{obj.id}?msg=created", status_code=303)
     except ValueError as exc:
+        base_ctx = _base_context(db, current_user)
+        vocab_datalists = (
+            get_object_field_datalist_terms(db)
+            if base_ctx["enabled_modules"].get("vocabularies")
+            else {}
+        )
         return request.app.state.templates.TemplateResponse(
             request,
             "objects/new.html",
             {
-                **_base_context(db, current_user),
+                **base_ctx,
+                "vocab_datalists": vocab_datalists,
                 "locations": list_active_locations(db),
                 "status_options": DEFAULT_STATUS_OPTIONS,
                 "condition_options": DEFAULT_CONDITION_OPTIONS,
@@ -856,6 +871,11 @@ def _render_object_detail(
         {
             **_base_context(db, current_user),
             "enabled_modules": enabled_modules,
+            "vocab_datalists": (
+                get_object_field_datalist_terms(db)
+                if enabled_modules.get("vocabularies")
+                else {}
+            ),
             "obj": obj,
             "parts": parts_sorted,
             "suggested_part_number": suggested_part_number,
@@ -903,9 +923,9 @@ def _load_object_or_404(db: Session, object_id: int) -> CollectionObject:
             selectinload(CollectionObject.parent_object),
             selectinload(CollectionObject.parts),
             selectinload(CollectionObject.accession),
-            selectinload(CollectionObject.condition_reports),
+            selectinload(CollectionObject.condition_reports).selectinload(ConditionReport.documents),
             selectinload(CollectionObject.images),
-            selectinload(CollectionObject.documents),
+            selectinload(CollectionObject.documents).selectinload(ObjectDocument.condition_report),
             selectinload(CollectionObject.custom_values),
         )
         .where(CollectionObject.id == object_id)
@@ -1363,21 +1383,21 @@ async def upload_object_document_route(
     file: UploadFile = File(...),
     title: str = Form(""),
     doc_type: str = Form("Condition report"),
+    condition_report_id: str = Form(""),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_user),
 ):
     obj = _load_object_or_404(db, object_id)
-    data_bytes = await file.read()
+    parsed_cr_id = int(condition_report_id.strip()) if condition_report_id.strip().isdigit() else None
     try:
-        add_object_document(
+        await add_object_document_from_upload(
             db,
             request.app.state.config,
             obj=obj,
-            filename=file.filename or "document.pdf",
-            content_type=file.content_type,
-            data_bytes=data_bytes,
+            upload_file=file,
             title=title,
             doc_type=doc_type,
+            condition_report_id=parsed_cr_id,
             user=current_user,
         )
     except ValueError as exc:

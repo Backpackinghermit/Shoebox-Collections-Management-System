@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any
@@ -32,6 +32,7 @@ from app.models import (
 )
 from app.modules import MODULE_REGISTRY
 from app.services.audit_service import log_audit_event
+from app.services.search_service import build_object_search
 
 _YEAR_RE = re.compile(r"\b(1[0-9]{3}|20[0-9]{2})\b")
 _SLUG_RE = re.compile(r"[^a-z0-9]+")
@@ -87,6 +88,7 @@ class ObjectSearchResult:
     total_pages: int
     view_counts: dict[str, int]
     user_lists: list[tuple[ObjectList, int]]
+    parsed_chips: list[dict[str, str]] = field(default_factory=list)
 
 
 def parse_date_years(
@@ -914,7 +916,6 @@ def query_objects(
     stmt = (
         select(CollectionObject)
         .outerjoin(Location, Location.id == CollectionObject.current_location_id)
-        .where(CollectionObject.status != "Deaccessioned")
     )
 
     list_membership_filtered = False
@@ -960,64 +961,24 @@ def query_objects(
         except ValueError:
             pass
 
-    # Search bar query + scope
+    # Search bar query + scope (Boolean, natural-language, and controlled-vocabulary-aware)
+    # Evaluated AFTER saved_view loading so saved views' stored `q`/`scope` filters apply.
     q_clean = (q or "").strip()
-    if q_clean:
-        pat = f"%{q_clean.lower()}%"
-        cf_match_ids = select(CustomFieldValue.object_id).where(
-            or_(
-                func.lower(CustomFieldValue.value_text).like(pat),
-                cast(CustomFieldValue.value_number, String).like(pat),
-                cast(CustomFieldValue.value_date, String).like(pat),
-            )
+    parsed_search = (
+        build_object_search(
+            db,
+            q=q_clean,
+            scope=scope,
+            enabled_modules=modules,
+            module_registry=MODULE_REGISTRY,
         )
-        cf_in = CollectionObject.id.in_(cf_match_ids)
-        if scope == "title":
-            stmt = stmt.where(func.lower(CollectionObject.title).like(pat))
-        elif scope == "accession_number":
-            stmt = stmt.where(func.lower(CollectionObject.accession_number).like(pat))
-        elif scope == "maker":
-            stmt = stmt.where(func.lower(CollectionObject.maker).like(pat))
-        elif scope == "medium":
-            stmt = stmt.where(func.lower(CollectionObject.medium).like(pat))
-        elif scope == "description":
-            stmt = stmt.where(
-                or_(
-                    func.lower(CollectionObject.description).like(pat),
-                    func.lower(CollectionObject.notes).like(pat),
-                    func.lower(CollectionObject.provenance).like(pat),
-                )
-            )
-        elif scope == "custom":
-            stmt = stmt.where(cf_in)
-        else:
-            clauses = [
-                func.lower(CollectionObject.accession_number).like(pat),
-                cast(CollectionObject.accession_date, String).like(pat),
-                func.lower(CollectionObject.title).like(pat),
-                func.lower(CollectionObject.object_type).like(pat),
-                func.lower(CollectionObject.description).like(pat),
-                func.lower(CollectionObject.maker).like(pat),
-                func.lower(CollectionObject.date_display).like(pat),
-                func.lower(CollectionObject.medium).like(pat),
-                func.lower(CollectionObject.dimensions).like(pat),
-                func.lower(CollectionObject.condition).like(pat),
-                func.lower(CollectionObject.condition_notes).like(pat),
-                func.lower(CollectionObject.provenance).like(pat),
-                func.lower(CollectionObject.credit_line).like(pat),
-                func.lower(CollectionObject.keywords).like(pat),
-                func.lower(CollectionObject.notes).like(pat),
-                func.lower(CollectionObject.status).like(pat),
-                func.lower(Location.full_path).like(pat),
-                cf_in,
-            ]
-            if "conserv" in q_clean.lower():
-                clauses.append(CollectionObject.needs_conservation.is_(True))
-            # Respect module visibility rule via unified MODULE_REGISTRY
-            for mod_key, mod in MODULE_REGISTRY.modules.items():
-                if modules.get(mod_key):
-                    clauses.append(mod.build_search_clause(pat))
-            stmt = stmt.where(or_(*clauses))
+        if q_clean
+        else None
+    )
+    if not (parsed_search and parsed_search.includes_deaccessioned and view == "all" and not f_status):
+        stmt = stmt.where(CollectionObject.status != "Deaccessioned")
+    if parsed_search is not None and parsed_search.clause is not None:
+        stmt = stmt.where(parsed_search.clause)
 
     # Column-header filters
     if f_accession.strip():
@@ -1257,6 +1218,7 @@ def query_objects(
         total_pages=total_pages,
         view_counts=view_counts,
         user_lists=user_lists,
+        parsed_chips=parsed_search.chips if parsed_search is not None else [],
     )
 
 

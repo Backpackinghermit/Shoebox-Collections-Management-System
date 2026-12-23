@@ -195,3 +195,124 @@ def test_condition_reports_module_and_ics_export(client: TestClient) -> None:
     assert "text/calendar" in ics.headers["content-type"]
     assert "BEGIN:VCALENDAR" in ics.text
     assert "Condition check: 2026.77 - Oil Painting" in ics.text
+
+
+def test_condition_report_attachments_and_doc_limit_streaming(
+    client: TestClient, app_instance, monkeypatch
+) -> None:
+    import io
+    from app.models import ConditionReport, ObjectDocument
+    from app.services import media_service
+
+    # Default limit raised to 250 MB
+    assert media_service.MAX_DOC_BYTES == 250 * 1024 * 1024
+
+    _bootstrap(client)
+    oid = _create_obj(client, "2026.88", "Parchment Map")
+    client.post(
+        "/settings/features/condition_reports/toggle",
+        data={"enabled": "true"},
+        follow_redirects=False,
+    )
+
+    today_iso = date.today().isoformat()
+    pdf_bytes = b"%PDF-1.4\n%condition report scan\n" * 20
+
+    # 1. Log a condition report WITH an attached PDF
+    resp = client.post(
+        f"/objects/{oid}/condition-reports/new",
+        data={
+            "checked_date": today_iso,
+            "overall_condition": "Fair",
+            "examiner": "Alex Conservator",
+            "summary_notes": "Small tear along fold.",
+            "attachment_title": "2026 Fold Inspection PDF",
+        },
+        files={"attachment": ("inspection.pdf", io.BytesIO(pdf_bytes), "application/pdf")},
+        follow_redirects=False,
+    )
+    assert resp.status_code == 303
+    assert "msg=saved" in resp.headers["location"]
+
+    with app_instance.state.session_factory() as db:
+        rep = db.execute(
+            select(ConditionReport).where(ConditionReport.object_id == oid)
+        ).scalar_one()
+        doc = db.execute(
+            select(ObjectDocument).where(ObjectDocument.object_id == oid)
+        ).scalar_one()
+        assert doc.condition_report_id == rep.id
+        assert doc.doc_type == "Condition report"
+        assert doc.title == "2026 Fold Inspection PDF"
+        rep_id, doc1_id = rep.id, doc.id
+
+    # 2. Attachment appears in BOTH Condition tab AND Documents tab with link
+    cond_html = client.get(f"/objects/{oid}?tab=condition").text
+    assert f'id="cr-{rep_id}"' in cond_html
+    assert "2026 Fold Inspection PDF" in cond_html
+
+    docs_html = client.get(f"/objects/{oid}?tab=documents").text
+    assert "2026 Fold Inspection PDF" in docs_html
+    assert f"/objects/{oid}?tab=condition#cr-{rep_id}" in docs_html
+    assert f"{today_iso} (Fair)" in docs_html
+
+    # 3. Upload a second document from the Documents tab linked to the same condition report
+    r_doc2 = client.post(
+        f"/objects/{oid}/documents",
+        data={
+            "title": "Microscope Photo Notes",
+            "doc_type": "Condition report",
+            "condition_report_id": str(rep_id),
+        },
+        files={"file": ("notes.pdf", io.BytesIO(b"%PDF-1.4\nnotes"), "application/pdf")},
+        follow_redirects=False,
+    )
+    assert r_doc2.status_code == 303
+    assert "msg=doc_added" in r_doc2.headers["location"]
+
+    cond_html2 = client.get(f"/objects/{oid}?tab=condition").text
+    assert "Microscope Photo Notes" in cond_html2
+
+    # 4. Streaming upload enforces MAX_DOC_BYTES and leaves no orphan temp/doc file
+    monkeypatch.setattr(media_service, "MAX_DOC_BYTES", 1024)
+    docs_dir = app_instance.state.config.docs_dir
+    before_files = set(docs_dir.iterdir())
+
+    too_big = b"X" * 2048
+    r_big_doc = client.post(
+        f"/objects/{oid}/documents",
+        data={"title": "Too Big", "doc_type": "Other"},
+        files={"file": ("huge.pdf", io.BytesIO(too_big), "application/pdf")},
+        follow_redirects=False,
+    )
+    assert r_big_doc.status_code == 303
+    assert "err=" in r_big_doc.headers["location"]
+    assert "1+MB" in r_big_doc.headers["location"] or "exceeds" in r_big_doc.headers["location"]
+    assert set(docs_dir.iterdir()) == before_files
+
+    # Oversized attachment on a new condition report rolls back the report too
+    r_big_cr = client.post(
+        f"/objects/{oid}/condition-reports/new",
+        data={"checked_date": today_iso, "overall_condition": "Poor"},
+        files={"attachment": ("huge_cr.pdf", io.BytesIO(too_big), "application/pdf")},
+        follow_redirects=False,
+    )
+    assert r_big_cr.status_code == 303
+    assert "err=" in r_big_cr.headers["location"]
+    assert set(docs_dir.iterdir()) == before_files
+    with app_instance.state.session_factory() as db:
+        assert len(list(db.execute(select(ConditionReport)).scalars().all())) == 1
+
+    # 5. Erasing condition_reports module unlinks documents without deleting them
+    r_erase = client.post(
+        "/settings/features/condition_reports/erase",
+        data={"confirmation_text": "ERASE CONDITION_REPORTS"},
+        follow_redirects=False,
+    )
+    assert r_erase.status_code == 303
+    with app_instance.state.session_factory() as db:
+        assert len(list(db.execute(select(ConditionReport)).scalars().all())) == 0
+        remaining_docs = list(db.execute(select(ObjectDocument)).scalars().all())
+        assert len(remaining_docs) == 2
+        assert all(d.condition_report_id is None for d in remaining_docs)
+        assert any(d.id == doc1_id for d in remaining_docs)

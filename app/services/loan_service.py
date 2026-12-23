@@ -16,10 +16,11 @@ from sqlalchemy.orm import Session, selectinload
 from app.config import AppConfig
 from app.models import CollectionObject, Loan, LoanDocument, LoanObject, ObjectImage, User, utcnow
 from app.services.audit_service import log_audit_event
+from app.services.media_service import MAX_DOC_BYTES, stream_upload_to_path
 
 VALID_LOAN_DIRECTIONS = ("outgoing", "incoming")
 VALID_LOAN_STATUSES = ("requested", "approved", "active", "overdue", "returned")
-MAX_LOAN_DOC_BYTES = 50 * 1024 * 1024
+MAX_LOAN_DOC_BYTES = MAX_DOC_BYTES
 
 _SAFE_FILENAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
 
@@ -546,24 +547,50 @@ def add_loan_document(
     loan: Loan,
     filename: str,
     content_type: str | None,
-    data_bytes: bytes,
+    data_bytes: bytes | None = None,
+    staged_file_path: Path | None = None,
+    staged_file_size: int | None = None,
+    staged_sha256: str | None = None,
     title: str | None,
     user: User,
 ) -> LoanDocument:
     """Save a loan agreement/paperwork file on disk and store metadata in loan_documents."""
-    if not data_bytes:
-        raise ValueError("Uploaded document file is empty.")
-    if len(data_bytes) > MAX_LOAN_DOC_BYTES:
-        raise ValueError("Document exceeds the 50 MB upload limit.")
-
     base = Path(filename or "loan_document.pdf").name
     safe_orig = _SAFE_FILENAME_RE.sub("_", base).strip("._")[:120] or "loan_document.pdf"
     unique_id = uuid.uuid4().hex[:12]
     doc_rel = f"docs/loan_{loan.id}_{unique_id}_{safe_orig}"
     doc_abs = config.media_dir / doc_rel
-    doc_abs.write_bytes(data_bytes)
 
-    sha = hashlib.sha256(data_bytes).hexdigest()
+    if staged_file_path is not None:
+        if not staged_file_path.is_file():
+            raise ValueError("Uploaded document file is empty.")
+        file_size = staged_file_size if staged_file_size is not None else staged_file_path.stat().st_size
+        if file_size <= 0:
+            raise ValueError("Uploaded document file is empty.")
+        if file_size > MAX_LOAN_DOC_BYTES:
+            limit_mb = max(1, MAX_LOAN_DOC_BYTES // (1024 * 1024))
+            raise ValueError(f"Document exceeds the {limit_mb} MB upload limit.")
+        if staged_sha256:
+            sha = staged_sha256
+        else:
+            digest = hashlib.sha256()
+            with staged_file_path.open("rb") as fh:
+                for blk in iter(lambda: fh.read(1024 * 1024), b""):
+                    digest.update(blk)
+            sha = digest.hexdigest()
+        doc_abs.parent.mkdir(parents=True, exist_ok=True)
+        staged_file_path.replace(doc_abs)
+    else:
+        if not data_bytes:
+            raise ValueError("Uploaded document file is empty.")
+        if len(data_bytes) > MAX_LOAN_DOC_BYTES:
+            limit_mb = max(1, MAX_LOAN_DOC_BYTES // (1024 * 1024))
+            raise ValueError(f"Document exceeds the {limit_mb} MB upload limit.")
+        doc_abs.parent.mkdir(parents=True, exist_ok=True)
+        doc_abs.write_bytes(data_bytes)
+        file_size = len(data_bytes)
+        sha = hashlib.sha256(data_bytes).hexdigest()
+
     guessed_mime, _ = mimetypes.guess_type(safe_orig)
     mime = (content_type or guessed_mime or "application/octet-stream")[:100]
     clean_title = (title or "").strip()[:255] or Path(safe_orig).stem
@@ -574,7 +601,7 @@ def add_loan_document(
         original_filename=safe_orig,
         title=clean_title,
         mime_type=mime,
-        file_size=len(data_bytes),
+        file_size=file_size,
         sha256=sha,
     )
     db.add(doc)
@@ -591,6 +618,36 @@ def add_loan_document(
     db.commit()
     db.refresh(doc)
     return doc
+
+
+async def add_loan_document_from_upload(
+    db: Session,
+    config: AppConfig,
+    *,
+    loan: Loan,
+    upload_file: Any,
+    title: str | None,
+    user: User,
+) -> LoanDocument:
+    """Stream an UploadFile directly to disk and register it in loan_documents."""
+    tmp_path = config.docs_dir / f".upload_loan_{uuid.uuid4().hex}.tmp"
+    try:
+        file_size, sha = await stream_upload_to_path(upload_file, tmp_path, MAX_LOAN_DOC_BYTES)
+        return add_loan_document(
+            db,
+            config,
+            loan=loan,
+            filename=upload_file.filename or "loan_agreement.pdf",
+            content_type=upload_file.content_type,
+            staged_file_path=tmp_path,
+            staged_file_size=file_size,
+            staged_sha256=sha,
+            title=title,
+            user=user,
+        )
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
 
 
 def delete_loan_document(

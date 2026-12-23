@@ -16,7 +16,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models import User
-from app.modules import get_enabled_modules
+from app.modules import MODULE_PRESETS, detect_active_preset, get_enabled_modules
 from app.security import create_user_session, get_db, require_admin
 from app.services.audit_service import log_audit_event
 from app.services.backup_service import (
@@ -43,6 +43,7 @@ from app.services.object_service import (
     update_object_status_inline,
 )
 from app.services.settings_service import (
+    apply_feature_preset,
     create_user_account,
     delete_custom_field_definition,
     erase_module_data_with_backup,
@@ -78,6 +79,7 @@ SETTINGS_MESSAGES: dict[str, str] = {
     "location_updated": "Location updated.",
     "location_deleted": "Unused location deleted.",
     "feature_toggled": "Feature visibility updated. Stored records and backups remain intact.",
+    "preset_applied": "Feature preset applied. Hidden module records and backups remain intact.",
     "module_erased": "Automatic safety backup created and module records permanently erased.",
     "schedule_saved": "Backup schedule and retention settings saved.",
     "folder_backup_done": "Backup archive saved to your configured backup folder.",
@@ -291,7 +293,7 @@ def reset_user_password_route(
 
 
 # ---------------------------------------------------------------------------
-# 3. Fields & Columns (Custom Fields + Locations) (/settings/fields)
+# 3. Fields & Columns (/settings/fields) & Managed Locations (/settings/locations)
 # ---------------------------------------------------------------------------
 
 
@@ -312,6 +314,26 @@ def settings_fields_and_locations_page(
         {
             **_base_settings_ctx(db, current_user, section="fields", msg=msg, err=err),
             "custom_fields": list_custom_fields_with_usage(db),
+        },
+    )
+
+
+@router.get("/settings/locations", response_class=HTMLResponse)
+def settings_locations_page(
+    request: Request,
+    msg: str = "",
+    err: str = "",
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_admin),
+):
+    if not is_setup_completed(db):
+        return RedirectResponse(url="/setup", status_code=303)
+
+    return request.app.state.templates.TemplateResponse(
+        request,
+        "settings/locations.html",
+        {
+            **_base_settings_ctx(db, current_user, section="locations", msg=msg, err=err),
             "locations_usage": list_all_locations_with_usage(db),
             "active_locations": list_active_locations(db),
         },
@@ -391,6 +413,7 @@ def delete_custom_field_settings_route(
     return RedirectResponse(url="/settings/fields?msg=field_deleted", status_code=303)
 
 
+@router.post("/settings/locations/create")
 @router.post("/settings/fields/locations/create")
 def create_location_settings_route(
     name: str = Form(...),
@@ -403,10 +426,11 @@ def create_location_settings_route(
     try:
         create_location(db, name=name, parent_id=pid, notes=notes, user=current_user)
     except ValueError as exc:
-        return _redirect_with_error("/settings/fields", exc)
-    return RedirectResponse(url="/settings/fields?msg=location_created", status_code=303)
+        return _redirect_with_error("/settings/locations", exc)
+    return RedirectResponse(url="/settings/locations?msg=location_created", status_code=303)
 
 
+@router.post("/settings/locations/{location_id}/update")
 @router.post("/settings/fields/locations/{location_id}/update")
 def update_location_settings_route(
     location_id: int,
@@ -429,10 +453,11 @@ def update_location_settings_route(
             user=current_user,
         )
     except (LookupError, ValueError) as exc:
-        return _redirect_with_error("/settings/fields", exc)
-    return RedirectResponse(url="/settings/fields?msg=location_updated", status_code=303)
+        return _redirect_with_error("/settings/locations", exc)
+    return RedirectResponse(url="/settings/locations?msg=location_updated", status_code=303)
 
 
+@router.post("/settings/locations/{location_id}/delete")
 @router.post("/settings/fields/locations/{location_id}/delete")
 def delete_location_settings_route(
     location_id: int,
@@ -442,8 +467,8 @@ def delete_location_settings_route(
     try:
         delete_unused_location(db, location_id=location_id, user=current_user)
     except (LookupError, ValueError) as exc:
-        return _redirect_with_error("/settings/fields", exc)
-    return RedirectResponse(url="/settings/fields?msg=location_deleted", status_code=303)
+        return _redirect_with_error("/settings/locations", exc)
+    return RedirectResponse(url="/settings/locations?msg=location_deleted", status_code=303)
 
 
 # ---------------------------------------------------------------------------
@@ -462,14 +487,31 @@ def settings_features_page(
     if not is_setup_completed(db):
         return RedirectResponse(url="/setup", status_code=303)
 
+    base_ctx = _base_settings_ctx(db, current_user, section="features", msg=msg, err=err)
+    active_preset = detect_active_preset(base_ctx["enabled_modules"], MODULE_PRESETS)
     return request.app.state.templates.TemplateResponse(
         request,
         "settings/features.html",
         {
-            **_base_settings_ctx(db, current_user, section="features", msg=msg, err=err),
+            **base_ctx,
             "feature_rows": list_feature_rows_for_settings(db),
+            "module_presets": MODULE_PRESETS,
+            "active_preset": active_preset,
         },
     )
+
+
+@router.post("/settings/features/preset/{preset_key}")
+def apply_feature_preset_route(
+    preset_key: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_admin),
+):
+    try:
+        apply_feature_preset(db, preset_key=preset_key, actor=current_user)
+    except (LookupError, ValueError) as exc:
+        return _redirect_with_error("/settings/features", exc)
+    return RedirectResponse(url="/settings/features?msg=preset_applied", status_code=303)
 
 
 @router.post("/settings/features/{module_key}/toggle")

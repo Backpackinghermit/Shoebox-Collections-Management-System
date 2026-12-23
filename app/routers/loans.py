@@ -14,7 +14,7 @@ from app.modules import get_enabled_modules, is_module_enabled
 from app.security import get_db, require_user
 from app.services.loan_service import (
     LoanLockError,
-    add_loan_document,
+    add_loan_document_from_upload,
     add_objects_to_loan,
     create_loan,
     delete_loan,
@@ -420,15 +420,12 @@ async def upload_loan_document_route(
     loan = db.get(Loan, loan_id)
     if loan is None:
         raise HTTPException(status_code=404, detail="Loan not found.")
-    data_bytes = await file.read()
     try:
-        add_loan_document(
+        await add_loan_document_from_upload(
             db,
             request.app.state.config,
             loan=loan,
-            filename=file.filename or "loan_agreement.pdf",
-            content_type=file.content_type,
-            data_bytes=data_bytes,
+            upload_file=file,
             title=title,
             user=current_user,
         )

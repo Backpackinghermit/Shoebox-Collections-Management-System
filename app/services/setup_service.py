@@ -74,6 +74,7 @@ def complete_initial_setup(
     enable_loans: bool,
     enable_accessions: bool = False,
     enable_condition_reports: bool = False,
+    enable_vocabularies: bool = False,
     backup_frequency: str,
     backup_dir: str | None = None,
 ) -> User:
@@ -110,6 +111,7 @@ def complete_initial_setup(
         "loans": enable_loans,
         "accessions": enable_accessions,
         "condition_reports": enable_condition_reports,
+        "vocabularies": enable_vocabularies,
     }
     for key, mod in OPTIONAL_MODULES.items():
         enabled = module_choices.get(key, mod.default_enabled)
