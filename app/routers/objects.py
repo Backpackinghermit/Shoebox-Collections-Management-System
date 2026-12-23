@@ -800,7 +800,7 @@ async def create_object_route(
         for item in form.getlist("primary_image")
         if hasattr(item, "read") and getattr(item, "filename", "")
     ]
-    caption_val = str(form.get("image_caption") or "")
+    caption_val = str(form.get("image_caption") or "") if len(raw_uploads) == 1 else ""
     uploaded_count = 0
     image_errors: list[str] = []
     for upload in raw_uploads:
@@ -1294,6 +1294,7 @@ async def upload_object_image_route(
         qs = urlencode({"err": "Please choose at least one image file."})
         return RedirectResponse(url=f"/objects/{object_id}?{qs}", status_code=303)
 
+    effective_caption = caption if len(valid_uploads) == 1 else ""
     uploaded_records: list[ObjectImage] = []
     errors: list[str] = []
     for upload in valid_uploads:
@@ -1306,7 +1307,7 @@ async def upload_object_image_route(
                 filename=upload.filename or "image.png",
                 content_type=upload.content_type,
                 data_bytes=data_bytes,
-                caption=caption,
+                caption=effective_caption,
                 make_primary=(make_primary and len(uploaded_records) == 0),
                 user=current_user,
             )

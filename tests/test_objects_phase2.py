@@ -596,6 +596,8 @@ def test_multiple_image_uploads_on_create_and_detail(client: TestClient, app_ins
         assert len(imgs2) == 5
         primary_names = [im.original_filename for im in imgs2 if im.is_primary]
         assert primary_names == ["detail1.png"]
+        # Captions are ignored when uploading multiple images at once
+        assert all(im.caption is None for im in imgs2 if im.original_filename in ("detail1.png", "detail2.png"))
 
     # 3. Partial batch failure keeps valid image and reports error for invalid file
     r_part = client.post(

@@ -1098,12 +1098,12 @@
           multiple
           required
           class="form-control"
-          onchange="const n=this.files?this.files.length:0; document.getElementById('upload-img-count').textContent = n > 1 ? (n + ' files selected') : '';"
+          onchange="const n=this.files?this.files.length:0; const multi=n>1; document.getElementById('upload-img-count').textContent = multi ? (n + ' files selected') : ''; const cw=document.getElementById('upload-img-caption-group'); const ci=document.getElementById('upload_img_caption'); if(cw){cw.style.display=multi?'none':'';} if(multi&&ci){ci.value='';}"
         >
         <div id="upload-img-count" class="form-help"></div>
         <div class="form-help">Select one or more photos (hold Ctrl/Shift or Cmd on Mac).</div>
       </div>
-      <div class="form-group">
+      <div id="upload-img-caption-group" class="form-group">
         <label for="upload_img_caption">Caption (optional)</label>
         <input id="upload_img_caption" type="text" name="caption" class="form-control" maxlength="500" placeholder="e.g. Detail of stitching on reverse">
       </div>
