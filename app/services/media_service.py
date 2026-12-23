@@ -162,10 +162,12 @@ def add_object_image(
     )
     is_primary = make_primary or len(existing_images) == 0
     if is_primary:
-        for existing in existing_images:
+        for idx, existing in enumerate(existing_images, start=1):
             existing.is_primary = False
-
-    next_order = (max((im.sort_order for im in existing_images), default=-1) + 1)
+            existing.sort_order = idx
+        next_order = 0
+    else:
+        next_order = (max((im.sort_order for im in existing_images), default=-1) + 1)
 
     record = ObjectImage(
         object_id=obj.id,
@@ -199,14 +201,20 @@ def add_object_image(
 
 
 def set_primary_image(db: Session, *, obj: CollectionObject, image_id: int, user: User) -> None:
-    """Mark one image on an object as the primary image."""
+    """Mark one image on an object as the primary image and move it to the front of the gallery."""
     images = list(
-        db.execute(select(ObjectImage).where(ObjectImage.object_id == obj.id)).scalars().all()
+        db.execute(
+            select(ObjectImage)
+            .where(ObjectImage.object_id == obj.id)
+            .order_by(ObjectImage.sort_order.asc(), ObjectImage.id.asc())
+        ).scalars().all()
     )
     target = next((im for im in images if im.id == image_id), None)
     if target is None:
         raise ValueError("Image not found on this object.")
-    for im in images:
+    reordered = [target] + [im for im in images if im.id != image_id]
+    for idx, im in enumerate(reordered):
+        im.sort_order = idx
         im.is_primary = im.id == image_id
     log_audit_event(
         db,

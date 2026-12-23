@@ -407,8 +407,18 @@ def test_media_uploads_locations_move_history_and_audit_trail(
                 assert th.size[0] <= 240 and th.size[1] <= 240
         first_id, second_id = imgs[0].id, imgs[1].id
 
-    # Set second image as primary, reorder it up, update caption, then delete first image
+    # Set second image as primary (should also move it to front position), reorder, caption, delete
     assert client.post(f"/objects/{obj_id}/images/{second_id}/primary").status_code == 303
+    with app_instance.state.session_factory() as db:
+        reordered = list(
+            db.execute(
+                select(ObjectImage)
+                .where(ObjectImage.object_id == obj_id)
+                .order_by(ObjectImage.sort_order.asc())
+            ).scalars().all()
+        )
+        assert [im.id for im in reordered] == [second_id, first_id]
+        assert reordered[0].is_primary is True and reordered[0].sort_order == 0
     assert client.post(
         f"/objects/{obj_id}/images/{second_id}/reorder",
         data={"direction": "up"},
@@ -596,6 +606,7 @@ def test_multiple_image_uploads_on_create_and_detail(client: TestClient, app_ins
         assert len(imgs2) == 5
         primary_names = [im.original_filename for im in imgs2 if im.is_primary]
         assert primary_names == ["detail1.png"]
+        assert imgs2[0].original_filename == "detail1.png" and imgs2[0].sort_order == 0
         # Captions are ignored when uploading multiple images at once
         assert all(im.caption is None for im in imgs2 if im.original_filename in ("detail1.png", "detail2.png"))
 
