@@ -675,4 +675,58 @@ def test_web_preview_generation_lazy_regeneration_and_cleanup(client: TestClient
     assert not preview_abs.exists()
 
 
+def test_in_place_preview_switching_hooks_and_metadata(client: TestClient, app_instance) -> None:
+    _bootstrap_users_and_login_admin(client, app_instance)
+
+    resp = client.post(
+        "/objects/new",
+        data={"accession_number": "2026.778", "title": "Multi-Photo Teapot", "status": "In storage"},
+        files={"primary_image": ("front.png", _make_png_bytes((100, 120, 140), size=(640, 480)), "image/png")},
+    )
+    assert resp.status_code == 303
+    obj_id = int(resp.headers["location"].split("/objects/")[1].split("?")[0])
+
+    add_resp = client.post(
+        f"/objects/{obj_id}/images",
+        data={"caption": "Maker's mark on base"},
+        files={"file": ("base.png", _make_png_bytes((200, 180, 160), size=(800, 600)), "image/png")},
+    )
+    assert add_resp.status_code == 303
+
+    with app_instance.state.session_factory() as db:
+        imgs = list(
+            db.execute(
+                select(ObjectImage)
+                .where(ObjectImage.object_id == obj_id)
+                .order_by(ObjectImage.sort_order.asc())
+            )
+            .scalars()
+            .all()
+        )
+        assert len(imgs) == 2
+        img1_id, img2_id = imgs[0].id, imgs[1].id
+
+    html = client.get(f"/objects/{obj_id}").text
+    # In-place click handlers on thumbnails and prev/next arrows (with href fallback preserved)
+    assert f'onclick="return selectActiveImageById(event, {img1_id})"' in html
+    assert f'onclick="return selectActiveImageById(event, {img2_id})"' in html
+    assert 'onclick="return stepActivePreview(event, -1)"' in html
+    assert 'onclick="return stepActivePreview(event, 1)"' in html
+    # Elements swapped client-side without full reload
+    assert 'id="active-preview-img"' in html
+    assert 'id="active-image-caption"' in html
+    assert 'id="active-image-meta"' in html
+    assert 'id="active-image-primary-form"' in html
+    assert 'id="active-image-primary-badge"' in html
+    assert 'id="active-image-delete-form"' in html
+    assert 'id="caption-dialog-form"' in html
+    assert 'onclick="openImageLightbox(_activeImgIdx)"' in html
+    # Embedded metadata for client-side swap
+    assert "Maker's mark on base" in html or "Maker\\u0027s mark on base" in html
+    assert "800×600" in html or "800\\u00d7600" in html
+    assert "isPrimary: true" in html
+    assert "isPrimary: false" in html
+
+
+
 

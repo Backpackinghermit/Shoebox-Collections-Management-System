@@ -73,22 +73,27 @@
       {% set active_idx = namespace(val=0) %}
       {% for im in images %}{% if im.id == active_image.id %}{% set active_idx.val = loop.index0 %}{% endif %}{% endfor %}
       <img
+        id="active-preview-img"
         src="/objects/{{ obj.id }}/images/{{ active_image.id }}/preview"
         alt="{{ active_image.caption or obj.title }}"
         style="cursor:zoom-in;"
         title="Click to open full-resolution viewer"
-        onclick="openImageLightbox({{ active_idx.val }})"
+        onclick="openImageLightbox(_activeImgIdx)"
       >
       {% if images|length > 1 %}
       {% set prev_im = images[(active_idx.val - 1) % (images|length)] %}
       {% set next_im = images[(active_idx.val + 1) % (images|length)] %}
       <a
+        id="preview-prev-link"
         href="/objects/{{ obj.id }}?img={{ prev_im.id }}{% if subtab != 'overview' %}&amp;tab={{ subtab }}{% endif %}"
+        onclick="return stepActivePreview(event, -1)"
         aria-label="Previous photo"
         style="position:absolute;left:10px;top:50%;transform:translateY(-50%);width:36px;height:36px;border-radius:50%;background:rgba(0,0,0,0.5);color:#fff;text-decoration:none;font-size:20px;display:flex;align-items:center;justify-content:center;"
       >‹</a>
       <a
+        id="preview-next-link"
         href="/objects/{{ obj.id }}?img={{ next_im.id }}{% if subtab != 'overview' %}&amp;tab={{ subtab }}{% endif %}"
+        onclick="return stepActivePreview(event, 1)"
         aria-label="Next photo"
         style="position:absolute;right:10px;top:50%;transform:translateY(-50%);width:36px;height:36px;border-radius:50%;background:rgba(0,0,0,0.5);color:#fff;text-decoration:none;font-size:20px;display:flex;align-items:center;justify-content:center;"
       >›</a>
@@ -101,25 +106,22 @@
     {% if active_image %}
     <div style="display:flex;flex-direction:column;gap:8px;background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:10px 12px;font-size:13px;">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
-        <span style="font-weight:500;">{{ active_image.caption or active_image.original_filename }}</span>
-        <span style="color:var(--text-secondary);font-size:12px;">
+        <span id="active-image-caption" style="font-weight:500;">{{ active_image.caption or active_image.original_filename }}</span>
+        <span id="active-image-meta" style="color:var(--text-secondary);font-size:12px;">
           {% if active_image.width and active_image.height %}{{ active_image.width }}×{{ active_image.height }} · {% endif %}
           {{ (active_image.file_size / 1024)|round(1) }} KB
         </span>
       </div>
       {% if current_user.role != 'viewer' %}
       <div style="display:flex;gap:6px;flex-wrap:wrap;">
-        {% if not active_image.is_primary %}
-        <form method="post" action="/objects/{{ obj.id }}/images/{{ active_image.id }}/primary" style="margin:0;">
+        <form id="active-image-primary-form" method="post" action="/objects/{{ obj.id }}/images/{{ active_image.id }}/primary" style="margin:0;{% if active_image.is_primary %}display:none;{% endif %}">
           <button type="submit" class="btn btn-sm">Set primary</button>
         </form>
-        {% else %}
-        <span class="chip active" style="font-size:12px;">Primary photo</span>
-        {% endif %}
+        <span id="active-image-primary-badge" class="chip active" style="font-size:12px;{% if not active_image.is_primary %}display:none;{% endif %}">Primary photo</span>
 
         <button type="button" class="btn btn-sm" onclick="document.getElementById('caption-dialog').showModal()">Caption</button>
 
-        <form method="post" action="/objects/{{ obj.id }}/images/{{ active_image.id }}/delete" style="margin:0;" onsubmit="return confirm('Remove this image from the object?');">
+        <form id="active-image-delete-form" method="post" action="/objects/{{ obj.id }}/images/{{ active_image.id }}/delete" style="margin:0;" onsubmit="return confirm('Remove this image from the object?');">
           <button type="submit" class="btn btn-sm" style="color:var(--chip-red);">Remove</button>
         </form>
       </div>
@@ -133,6 +135,7 @@
         href="/objects/{{ obj.id }}?img={{ im.id }}{% if subtab != 'overview' %}&amp;tab={{ subtab }}{% endif %}"
         class="gallery-thumb-btn {% if active_image and active_image.id == im.id %}active{% endif %}"
         data-image-id="{{ im.id }}"
+        onclick="return selectActiveImageById(event, {{ im.id }})"
         {% if current_user.role != 'viewer' and images|length > 1 %}draggable="true"{% endif %}
         aria-label="Show image {{ loop.index }} ({{ im.caption or im.original_filename }})"
       >
@@ -1121,7 +1124,7 @@
 {# Edit Active Image Caption Dialog #}
 {% if active_image %}
 <dialog id="caption-dialog" class="modal-dialog" aria-labelledby="caption-dialog-title">
-  <form method="post" action="/objects/{{ obj.id }}/images/{{ active_image.id }}/caption">
+  <form id="caption-dialog-form" method="post" action="/objects/{{ obj.id }}/images/{{ active_image.id }}/caption">
     <div class="modal-header">
       <h2 id="caption-dialog-title">Edit image caption</h2>
       <button type="button" class="btn btn-sm" onclick="document.getElementById('caption-dialog').close()">Close</button>
@@ -1300,16 +1303,112 @@
 </dialog>
 
 <script>
+  const _OBJ_ID = {{ obj.id }};
   const _LB_IMAGES = [
     {% for im in images %}
+    {% set _dim_prefix = (im.width ~ "×" ~ im.height ~ " · ") if (im.width and im.height) else "" %}
+    {% set _meta_label = _dim_prefix ~ ((im.file_size / 1024)|round(1)) ~ " KB" %}
     {
       id: {{ im.id }},
       previewSrc: {{ ("/objects/" ~ obj.id ~ "/images/" ~ im.id ~ "/preview")|tojson }},
       fullSrc: {{ ("/media/" ~ im.file_path)|tojson }},
-      caption: {{ (im.caption or im.original_filename)|tojson }}
+      caption: {{ (im.caption or im.original_filename)|tojson }},
+      rawCaption: {{ (im.caption or "")|tojson }},
+      meta: {{ _meta_label|tojson }},
+      isPrimary: {{ "true" if im.is_primary else "false" }}
     }{% if not loop.last %},{% endif %}
     {% endfor %}
   ];
+
+  let _activeImgIdx = Math.max(
+    0,
+    _LB_IMAGES.findIndex(function (x) { return x.id === {{ active_image.id if active_image else 0 }}; })
+  );
+
+  function _buildImageUrl(imgId) {
+    const url = new URL(window.location.href);
+    url.searchParams.set("img", String(imgId));
+    return url.pathname + url.search + url.hash;
+  }
+
+  function setActivePreview(index, updateUrl) {
+    if (!_LB_IMAGES.length) return;
+    _activeImgIdx = ((index % _LB_IMAGES.length) + _LB_IMAGES.length) % _LB_IMAGES.length;
+    const item = _LB_IMAGES[_activeImgIdx];
+
+    const imgEl = document.getElementById("active-preview-img");
+    if (imgEl) {
+      imgEl.src = item.previewSrc;
+      imgEl.alt = item.caption;
+    }
+
+    const capEl = document.getElementById("active-image-caption");
+    if (capEl) capEl.textContent = item.caption;
+
+    const metaEl = document.getElementById("active-image-meta");
+    if (metaEl) metaEl.textContent = item.meta;
+
+    const primForm = document.getElementById("active-image-primary-form");
+    const primBadge = document.getElementById("active-image-primary-badge");
+    if (primForm) {
+      primForm.action = "/objects/" + _OBJ_ID + "/images/" + item.id + "/primary";
+      primForm.style.display = item.isPrimary ? "none" : "";
+    }
+    if (primBadge) {
+      primBadge.style.display = item.isPrimary ? "" : "none";
+    }
+
+    const delForm = document.getElementById("active-image-delete-form");
+    if (delForm) {
+      delForm.action = "/objects/" + _OBJ_ID + "/images/" + item.id + "/delete";
+    }
+
+    const capForm = document.getElementById("caption-dialog-form");
+    if (capForm) {
+      capForm.action = "/objects/" + _OBJ_ID + "/images/" + item.id + "/caption";
+    }
+    const capInput = document.getElementById("edit_img_caption");
+    if (capInput) {
+      capInput.value = item.rawCaption;
+    }
+
+    const strip = document.getElementById("gallery-strip");
+    if (strip) {
+      strip.querySelectorAll(".gallery-thumb-btn[data-image-id]").forEach(function (btn) {
+        btn.classList.toggle("active", parseInt(btn.getAttribute("data-image-id"), 10) === item.id);
+      });
+    }
+
+    if (_LB_IMAGES.length > 1) {
+      const prevItem = _LB_IMAGES[(_activeImgIdx - 1 + _LB_IMAGES.length) % _LB_IMAGES.length];
+      const nextItem = _LB_IMAGES[(_activeImgIdx + 1) % _LB_IMAGES.length];
+      const prevLink = document.getElementById("preview-prev-link");
+      const nextLink = document.getElementById("preview-next-link");
+      if (prevLink) prevLink.href = _buildImageUrl(prevItem.id);
+      if (nextLink) nextLink.href = _buildImageUrl(nextItem.id);
+    }
+
+    if (updateUrl !== false && window.history && window.history.replaceState) {
+      window.history.replaceState(null, "", _buildImageUrl(item.id));
+    }
+  }
+
+  function selectActiveImageById(e, imgId) {
+    if (e && (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0)) return true;
+    const idx = _LB_IMAGES.findIndex(function (x) { return x.id === imgId; });
+    if (idx < 0) return true;
+    if (e) e.preventDefault();
+    setActivePreview(idx, true);
+    return false;
+  }
+
+  function stepActivePreview(e, delta) {
+    if (e && (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0)) return true;
+    if (_LB_IMAGES.length < 2) return true;
+    if (e) e.preventDefault();
+    setActivePreview(_activeImgIdx + delta, true);
+    return false;
+  }
 
   function openImageLightboxById(imgId) {
     const idx = _LB_IMAGES.findIndex(function (x) { return x.id === imgId; });
