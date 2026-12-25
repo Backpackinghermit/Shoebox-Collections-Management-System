@@ -121,7 +121,7 @@
           </div>
         </div>
       </form>
-      <form id="delete-loan-form" method="post" action="/loans/{{ loan.id }}/delete" onsubmit="return confirm('Delete loan {{ loan.loan_number }}? Catalog objects will NOT be deleted.');" style="margin:0;"></form>
+      <form id="delete-loan-form" method="post" action="/loans/{{ loan.id }}/delete" data-num="{{ loan.loan_number }}" onsubmit="return confirm('Delete loan \x22' + this.dataset.num + '\x22? Catalog objects will NOT be deleted.');" style="margin:0;"></form>
 
       {% else %}
       <div>
@@ -264,7 +264,7 @@
                 <td>{{ (doc.file_size / 1024)|round(1) }} KB</td>
                 <td style="font-size:12px;color:var(--text-secondary);">{{ doc.uploaded_at.strftime('%Y-%m-%d') }}</td>
                 <td style="text-align:right;">
-                  <form method="post" action="/loans/{{ loan.id }}/documents/{{ doc.id }}/delete" style="margin:0;" onsubmit="return confirm('Remove document {{ doc.title }}?');">
+                  <form method="post" action="/loans/{{ loan.id }}/documents/{{ doc.id }}/delete" style="margin:0;" data-title="{{ doc.title }}" onsubmit="return confirm('Remove document \x22' + this.dataset.title + '\x22?');">
                     <button type="submit" class="btn btn-sm" style="color:var(--chip-red);">Remove</button>
                   </form>
                 </td>

@@ -34,7 +34,7 @@
   </div>
   <div style="display:flex;gap:8px;">
     <button type="button" class="btn btn-sm" onclick="document.getElementById('edit-list-dialog').showModal()">Edit list</button>
-    <form method="post" action="/objects/lists/{{ active_custom_list.id }}/delete" style="margin:0;" onsubmit="return confirm('Delete list {{ active_custom_list.name }}? Objects in the list will NOT be deleted.');">
+    <form method="post" action="/objects/lists/{{ active_custom_list.id }}/delete" style="margin:0;" data-name="{{ active_custom_list.name }}" onsubmit="return confirm('Delete list \x22' + this.dataset.name + '\x22? Objects in the list will NOT be deleted.');">
       <button type="submit" class="btn btn-sm" style="color:var(--chip-red);">Delete list</button>
     </form>
   </div>

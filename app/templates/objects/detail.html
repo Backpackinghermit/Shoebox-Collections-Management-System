@@ -782,7 +782,7 @@
             <td style="font-size:12px;color:var(--text-secondary);">{{ doc.uploaded_at.strftime('%Y-%m-%d') }}</td>
             <td style="text-align:right;">
               {% if current_user.role != 'viewer' %}
-              <form method="post" action="/objects/{{ obj.id }}/documents/{{ doc.id }}/delete" style="margin:0;" onsubmit="return confirm('Remove document {{ doc.title }}?');">
+              <form method="post" action="/objects/{{ obj.id }}/documents/{{ doc.id }}/delete" style="margin:0;" data-title="{{ doc.title }}" onsubmit="return confirm('Remove document \x22' + this.dataset.title + '\x22?');">
                 <button type="submit" class="btn btn-sm" style="color:var(--chip-red);">Remove</button>
               </form>
               {% endif %}

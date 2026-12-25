@@ -64,11 +64,12 @@ By default, only the host computer can open the database (`127.0.0.1`). When you
 The first time you restart the app after enabling **"Allow other computers on this network"**, your operating system's firewall may ask for permission:
 
 - **Windows (Windows Defender Security Alert):**
-  - A popup titled *"Windows Defender Firewall has blocked some features of Python"* appears.
-  - Check **Private networks, such as my home or work network**.
+  - *Windows Installer (`Shoebox-Setup.exe` with Always-On Host):* Automatically adds an inbound Windows Firewall rule for **Private** and **Domain** (institutional Active Directory) networks, while keeping **Public** networks (airports, coffee shops) blocked. If your office PC's network was accidentally marked **Public** by Windows, open **Windows Settings → Network & internet → Properties** on the host computer and change **Network profile type** to **Private**.
+  - *Python source install:* A popup titled *"Windows Defender Firewall has blocked some features of Python"* appears.
+  - Check **Private networks** (and **Domain networks**, if shown).
   - **Uncheck** *Public networks* (airports, coffee shops).
   - Click **Allow access**.
-  - *If you missed the popup:* Open **Windows Security → Firewall & network protection → Allow an app through firewall → Change settings**, find `python.exe`, check **Private**, and click **OK**.
+  - *If you missed the popup:* Open **Windows Security → Firewall & network protection → Allow an app through firewall → Change settings**, find `python.exe` (or `Shoebox.exe`), check **Private** (and **Domain**), and click **OK**.
 - **macOS:**
   - If macOS Firewall is enabled (`System Settings → Network → Firewall`), a prompt asks *"Do you want the application Python to accept incoming network connections?"*—click **Allow**.
 - **Linux:**
@@ -230,7 +231,7 @@ If your old host computer dies completely:
 
 | Symptom | Likely Cause & Quick Fix |
 | :--- | :--- |
-| **"This site can't be reached" on a colleague's computer, even though it works on the host** | 1. **Guest Wi-Fi / Wrong network:** Confirm both computers are on the *same* main office network—Guest Wi-Fi networks isolate devices from talking to each other.<br>2. **LAN sharing off:** Check **Settings → General** → ensure *"Allow other computers on this network"* is checked **and** `run.py` was restarted afterward.<br>3. **Firewall:** Allow `python.exe` / port `8000` on Private networks (see Section 3).<br>4. **IP changed:** Check **Settings → General** on the host computer to see if the router assigned a new LAN IP (see Section 4 to lock it). |
+| **"This site can't be reached" on a colleague's computer, even though it works on the host** | 1. **Guest Wi-Fi / Wrong network:** Confirm both computers are on the *same* main office network—Guest Wi-Fi networks isolate devices from talking to each other.<br>2. **LAN sharing off:** Check **Settings → General** → ensure *"Allow other computers on this network"* is checked **and** `run.py` was restarted afterward.<br>3. **Firewall / Windows "Public" network profile:** Allow `Shoebox.exe` / `python.exe` on **Private** and **Domain** networks (see Section 3). If Windows marked your office Wi-Fi or Ethernet as a **Public** network, switch its profile to **Private** under **Windows Settings → Network & internet → Properties**.<br>4. **IP changed:** Check **Settings → General** on the host computer to see if the router assigned a new LAN IP (see Section 4 to lock it). |
 | **Colleagues lose connection halfway through the afternoon** | The host computer went to **Sleep**, or someone closed the terminal window running `run.py`. Set Sleep to **Never** when plugged in (Section 5) and configure automatic background startup (Section 6). |
 | **Yellow banner: *"Server unreachable — reconnecting…"* appears at the top** | Your Wi-Fi dropped briefly or the host computer restarted. **Do not close your browser tab**—your unsaved edits remain on the page, and the banner disappears automatically as soon as the connection returns. |
 | **"Host is not in the configured allowed hosts list" (`400`)** | An administrator entered specific IPs/hostnames in **Allowed hosts / origins** under **Settings → General**, and you connected via a different address. Sign in on the host computer at `http://127.0.0.1:8000/settings` (`127.0.0.1` is always allowed) and update or clear the field. |

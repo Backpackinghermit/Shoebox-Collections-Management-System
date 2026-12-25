@@ -182,7 +182,8 @@
                     class="btn btn-sm"
                     data-value="{{ u.value }}"
                     data-count="{{ u.count }}"
-                    onclick="openMergeModal(this.dataset.value, this.dataset.count)"
+                    data-samples="{{ (u.samples or [])|join('\n') }}"
+                    onclick="openMergeModal(this.dataset.value, this.dataset.count, this.dataset.samples)"
                   >Merge into…</button>
                   {% endif %}
                 </td>
@@ -195,6 +196,35 @@
         {% else %}
         <div style="font-size:13px;color:var(--text-secondary);">
           Every existing value in <strong>{{ selected_meta.target_field_label }}</strong> matches an approved term.
+        </div>
+        {% endif %}
+
+        {% if recent_merges %}
+        <div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--border-subtle);">
+          <h3 style="font-size:14px;font-weight:600;margin:0 0 8px;">Recent merges</h3>
+          <div style="display:flex;flex-direction:column;gap:6px;">
+            {% for m in recent_merges %}
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;font-size:13px;">
+              <div>
+                <span>{{ m.summary }}</span>
+                <span style="color:var(--text-secondary);font-size:12px;">· {{ m.created_at.strftime('%Y-%m-%d %H:%M UTC') }}</span>
+              </div>
+              {% if m.undone %}
+              <span class="chip">Undone</span>
+              {% else %}
+              <form
+                method="post"
+                action="/vocabularies/{{ selected.id }}/merge/{{ m.batch_id }}/undo"
+                style="margin:0;"
+                data-summary="{{ m.summary }}"
+                onsubmit="return confirm('Undo merge (' + this.dataset.summary + ')? Objects modified separately after the merge will be skipped safely.');"
+              >
+                <button type="submit" class="btn btn-sm">Undo merge</button>
+              </form>
+              {% endif %}
+            </div>
+            {% endfor %}
+          </div>
         </div>
         {% endif %}
       </section>
@@ -439,6 +469,10 @@
       <p style="margin:0;font-size:14px;color:var(--text-secondary);">
         Replace <strong id="merge_source_label" class="mono"></strong> on <strong id="merge_source_count"></strong> object(s) with:
       </p>
+      <div id="merge_preview_box" style="display:none;background:var(--bg);border:1px solid var(--border-subtle);border-radius:6px;padding:8px 10px;font-size:12px;">
+        <div style="font-weight:600;color:var(--text-secondary);margin-bottom:4px;">Preview of affected objects:</div>
+        <ul id="merge_sample_list" style="margin:0;padding-left:18px;display:flex;flex-direction:column;gap:2px;"></ul>
+      </div>
       <div class="form-group" style="margin:0;">
         <label for="merge_target_id">Approved term *</label>
         <select id="merge_target_id" name="target_term_id" class="form-control" required>
@@ -474,10 +508,31 @@
     document.getElementById("et_active").value = ds.active === "false" ? "false" : "true";
     document.getElementById("edit-term-dialog").showModal();
   }
-  function openMergeModal(val, count) {
+  function openMergeModal(val, count, samplesRaw) {
     document.getElementById("merge_source_input").value = val;
     document.getElementById("merge_source_label").textContent = val;
     document.getElementById("merge_source_count").textContent = count;
+    const box = document.getElementById("merge_preview_box");
+    const listEl = document.getElementById("merge_sample_list");
+    listEl.innerHTML = "";
+    const lines = (samplesRaw || "").split("\n").filter(Boolean);
+    if (lines.length > 0) {
+      lines.forEach(function (line) {
+        const li = document.createElement("li");
+        li.textContent = line;
+        listEl.appendChild(li);
+      });
+      const total = parseInt(count, 10) || 0;
+      if (total > lines.length) {
+        const moreLi = document.createElement("li");
+        moreLi.style.color = "var(--text-secondary)";
+        moreLi.textContent = "…and " + (total - lines.length) + " more object(s)";
+        listEl.appendChild(moreLi);
+      }
+      box.style.display = "block";
+    } else {
+      box.style.display = "none";
+    }
     document.getElementById("merge-term-dialog").showModal();
   }
 </script>

@@ -81,7 +81,7 @@ data/
 
 ## Network Sharing, HTTPS & Remote Access Summary
 
-- **Local-only by default:** Binds to `127.0.0.1:8000` until an administrator enables **"Allow other computers on this network"** (`0.0.0.0`) under **Settings → General**.
+- **Local-only by default:** Binds to `127.0.0.1:8000` until an administrator enables **"Allow other computers on this network"** (`0.0.0.0`) under **Settings → General**. (On Windows all-users installs, the installer allows inbound connections on **Private** and institutional **Domain** networks automatically; if Windows marked your office LAN as **Public**, switch its network profile to **Private** in Windows Network Settings.)
 - **Connect other computers panel:** Displays copyable LAN IP and hostname URLs alongside a locally generated SVG QR code (with an interface selector when multiple network adapters exist).
 - **Optional HTTPS:** Generates a 2048-bit RSA self-signed certificate covering `localhost`, `127.0.0.1`, hostname, and detected LAN IPs. Because it is self-signed locally without a third-party CA, browsers show a one-time certificate warning on each client device; verify the SHA-256 fingerprint shown in **Settings → General** before proceeding.
 - **Remote access:** **Never** forward router ports or expose the app directly to the public internet. For off-site access (working from home or an off-site storage annex), use a private mesh VPN such as **Tailscale**—see [docs/INSTALL_GUIDE.md](docs/INSTALL_GUIDE.md#8-reaching-the-collection-remotely-use-tailscale--never-port-forward).

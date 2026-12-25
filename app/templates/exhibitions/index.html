@@ -283,7 +283,7 @@
           </div>
         </div>
       </form>
-      <form id="delete-exhibition-form" method="post" action="/exhibitions/{{ active_exhibition.id }}/delete" onsubmit="return confirm('Delete exhibition {{ active_exhibition.name }}? Catalog objects will NOT be deleted.');" style="margin:0;"></form>
+      <form id="delete-exhibition-form" method="post" action="/exhibitions/{{ active_exhibition.id }}/delete" data-name="{{ active_exhibition.name }}" onsubmit="return confirm('Delete exhibition \x22' + this.dataset.name + '\x22? Catalog objects will NOT be deleted.');" style="margin:0;"></form>
     </dialog>
 
     {# + Add Objects to Exhibition Dialog #}

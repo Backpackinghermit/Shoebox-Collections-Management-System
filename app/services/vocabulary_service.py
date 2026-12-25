@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 import re
 import uuid
 from collections import Counter
@@ -13,6 +14,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models import (
+    AuditLog,
     CollectionObject,
     CustomFieldDefinition,
     CustomFieldValue,
@@ -563,35 +565,55 @@ def scan_uncontrolled_values(db: Session, vocab: Vocabulary, *, limit: int = 100
         ).all()
     }
     raw_counts: Counter[str] = Counter()
+    samples_by_val: dict[str, list[str]] = {}
+
+    def _record_hit(val_str: str, acc: str, title: str) -> None:
+        raw_counts[val_str] += 1
+        bucket = samples_by_val.setdefault(val_str, [])
+        label = f"{acc} — {title}"
+        if len(bucket) < 5 and label not in bucket:
+            bucket.append(label)
 
     cf_id = _parse_custom_field_id(vocab.target_field)
     if cf_id is not None:
-        for (raw_val,) in db.execute(
-            select(CustomFieldValue.value_text).where(
+        for acc, title, raw_val in db.execute(
+            select(
+                CollectionObject.accession_number,
+                CollectionObject.title,
+                CustomFieldValue.value_text,
+            )
+            .join(CollectionObject, CollectionObject.id == CustomFieldValue.object_id)
+            .where(
                 CustomFieldValue.field_id == cf_id,
                 CustomFieldValue.value_text.is_not(None),
             )
+            .order_by(CollectionObject.accession_number.asc())
         ).all():
             tok = str(raw_val or "").strip()
             if tok and tok.lower() not in approved_lower:
-                raw_counts[tok] += 1
+                _record_hit(tok, str(acc), str(title))
     else:
         col = getattr(CollectionObject, vocab.target_field, None)
         if col is None:
             return []
         is_multi = CONTROLLED_FIELD_MAP[vocab.target_field][1]
-        for (raw_val,) in db.execute(select(col).where(col.is_not(None))).all():
+        for acc, title, raw_val in db.execute(
+            select(CollectionObject.accession_number, CollectionObject.title, col)
+            .where(col.is_not(None))
+            .order_by(CollectionObject.accession_number.asc())
+        ).all():
             if not raw_val:
                 continue
             tokens = _split_csv_tokens(str(raw_val)) if is_multi else [str(raw_val).strip()]
             for tok in tokens:
-                if not tok:
+                if not tok or tok.lower() in approved_lower:
                     continue
-                if tok.lower() in approved_lower:
-                    continue
-                raw_counts[tok] += 1
+                _record_hit(tok, str(acc), str(title))
 
-    return [{"value": val, "count": cnt} for val, cnt in raw_counts.most_common(limit)]
+    return [
+        {"value": val, "count": cnt, "samples": samples_by_val.get(val, [])}
+        for val, cnt in raw_counts.most_common(limit)
+    ]
 
 
 def merge_or_replace_object_value(
@@ -603,7 +625,7 @@ def merge_or_replace_object_value(
     save_as_synonym: bool = True,
     user: User | None = None,
 ) -> int:
-    """Replace `source_value` with `target_term.term` across matching objects in one audited batch."""
+    """Replace `source_value` with `target_term.term` across matching objects in one reversible audited batch."""
     if not vocab.target_field or get_field_metadata(db, vocab.target_field) is None:
         raise ValueError("This vocabulary is not linked to an object field.")
     if target_term.vocabulary_id != vocab.id:
@@ -612,6 +634,7 @@ def merge_or_replace_object_value(
     if not src_clean:
         raise ValueError("Source value is required.")
 
+    batch_id = f"vocab-merge-{uuid.uuid4().hex[:12]}"
     updated_count = 0
     now = utcnow()
     cf_id = _parse_custom_field_id(vocab.target_field)
@@ -628,13 +651,32 @@ def merge_or_replace_object_value(
         )
         for cfv in cf_rows:
             if (cfv.value_text or "").strip() == src_clean:
-                cfv.value_text = target_term.term
+                old_val = cfv.value_text
+                new_val = target_term.term
+                cfv.value_text = new_val
                 obj = db.get(CollectionObject, cfv.object_id)
                 if obj is not None:
                     obj.version += 1
                     obj.updated_at = now
                     if user is not None:
                         obj.updated_by = user.id
+                    log_audit_event(
+                        db,
+                        user=user,
+                        entity_type="object",
+                        entity_id=obj.id,
+                        action="vocab_merge_object",
+                        batch_id=batch_id,
+                        summary=f"Merged '{src_clean}' into '{new_val}' on {obj.accession_number}",
+                        changes={
+                            vocab.target_field: {"old": old_val, "new": new_val},
+                            "_meta": {
+                                "new_version": obj.version,
+                                "target_field": vocab.target_field,
+                                "vocab_id": vocab.id,
+                            },
+                        },
+                    )
                 updated_count += 1
     else:
         is_multi = CONTROLLED_FIELD_MAP[vocab.target_field][1]
@@ -655,29 +697,68 @@ def merge_or_replace_object_value(
                     else:
                         new_tokens.append(tok)
                 if replaced:
-                    setattr(obj, vocab.target_field, _join_csv_tokens(new_tokens))
+                    old_val = str(current)
+                    new_val = _join_csv_tokens(new_tokens)
+                    setattr(obj, vocab.target_field, new_val)
                     obj.version += 1
                     obj.updated_at = now
                     if user is not None:
                         obj.updated_by = user.id
+                    log_audit_event(
+                        db,
+                        user=user,
+                        entity_type="object",
+                        entity_id=obj.id,
+                        action="vocab_merge_object",
+                        batch_id=batch_id,
+                        summary=f"Merged '{src_clean}' into '{target_term.term}' on {obj.accession_number}",
+                        changes={
+                            vocab.target_field: {"old": old_val, "new": new_val},
+                            "_meta": {
+                                "new_version": obj.version,
+                                "target_field": vocab.target_field,
+                                "vocab_id": vocab.id,
+                            },
+                        },
+                    )
                     updated_count += 1
             else:
                 if str(current).strip() == src_clean:
-                    setattr(obj, vocab.target_field, target_term.term)
+                    old_val = str(current)
+                    new_val = target_term.term
+                    setattr(obj, vocab.target_field, new_val)
                     obj.version += 1
                     obj.updated_at = now
                     if user is not None:
                         obj.updated_by = user.id
+                    log_audit_event(
+                        db,
+                        user=user,
+                        entity_type="object",
+                        entity_id=obj.id,
+                        action="vocab_merge_object",
+                        batch_id=batch_id,
+                        summary=f"Merged '{src_clean}' into '{new_val}' on {obj.accession_number}",
+                        changes={
+                            vocab.target_field: {"old": old_val, "new": new_val},
+                            "_meta": {
+                                "new_version": obj.version,
+                                "target_field": vocab.target_field,
+                                "vocab_id": vocab.id,
+                            },
+                        },
+                    )
                     updated_count += 1
 
+    added_synonym: str | None = None
     if save_as_synonym and src_clean.lower() != target_term.term.lower():
         existing_syns = _split_csv_tokens(target_term.synonyms)
         if all(s.lower() != src_clean.lower() for s in existing_syns):
             existing_syns.append(src_clean)
             joined = _join_csv_tokens(existing_syns)
             target_term.synonyms = joined[:500] if joined else None
+            added_synonym = src_clean
 
-    batch_id = f"vocab-merge-{uuid.uuid4().hex[:12]}"
     log_audit_event(
         db,
         user=user,
@@ -688,9 +769,219 @@ def merge_or_replace_object_value(
         summary=(
             f"Merged '{src_clean}' into '{target_term.term}' across {updated_count} object(s)"
         ),
+        changes={
+            "source_value": src_clean,
+            "target_term": target_term.term,
+            "target_term_id": target_term.id,
+            "added_synonym": added_synonym,
+            "updated_count": updated_count,
+            "target_field": vocab.target_field,
+        },
     )
     db.commit()
     return updated_count
+
+
+def list_recent_vocab_merges(
+    db: Session,
+    vocab_id: int,
+    *,
+    limit: int = 8,
+) -> list[dict[str, Any]]:
+    """Return recent merge batches for `vocab_id` with undo status."""
+    rows = list(
+        db.execute(
+            select(AuditLog)
+            .where(
+                AuditLog.entity_type == "vocabulary",
+                AuditLog.entity_id == str(vocab_id),
+                AuditLog.batch_id.is_not(None),
+                AuditLog.action.in_(["merge_term", "undo_merge_term"]),
+            )
+            .order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
+            .limit(200)
+        )
+        .scalars()
+        .all()
+    )
+    undone_batches = {r.batch_id for r in rows if r.action == "undo_merge_term" and r.batch_id}
+    out: list[dict[str, Any]] = []
+    for r in rows:
+        if r.action != "merge_term" or not r.batch_id:
+            continue
+        meta: dict[str, Any] = {}
+        if r.changes_json:
+            try:
+                parsed = json.loads(r.changes_json)
+                if isinstance(parsed, dict):
+                    meta = parsed
+            except ValueError:
+                pass
+        out.append(
+            {
+                "batch_id": r.batch_id,
+                "created_at": r.created_at,
+                "username": r.username_snapshot,
+                "summary": r.summary,
+                "updated_count": int(meta.get("updated_count", 0)),
+                "undone": r.batch_id in undone_batches,
+            }
+        )
+        if len(out) >= limit:
+            break
+    return out
+
+
+def undo_vocabulary_merge(
+    db: Session,
+    *,
+    vocab: Vocabulary,
+    batch_id: str,
+    user: User | None = None,
+) -> dict[str, Any]:
+    """Undo a vocabulary merge batch, restoring prior values on objects unmodified since the merge."""
+    summary_entry = db.execute(
+        select(AuditLog).where(
+            AuditLog.entity_type == "vocabulary",
+            AuditLog.entity_id == str(vocab.id),
+            AuditLog.batch_id == batch_id,
+            AuditLog.action == "merge_term",
+        )
+    ).scalar_one_or_none()
+    if summary_entry is None:
+        raise LookupError("Vocabulary merge batch not found.")
+
+    already_undone = db.execute(
+        select(AuditLog.id)
+        .where(
+            AuditLog.entity_type == "vocabulary",
+            AuditLog.batch_id == batch_id,
+            AuditLog.action == "undo_merge_term",
+        )
+        .limit(1)
+    ).first()
+    if already_undone is not None:
+        raise ValueError("This vocabulary merge has already been undone.")
+
+    obj_entries = list(
+        db.execute(
+            select(AuditLog)
+            .where(
+                AuditLog.batch_id == batch_id,
+                AuditLog.action == "vocab_merge_object",
+            )
+            .order_by(AuditLog.id.asc())
+        )
+        .scalars()
+        .all()
+    )
+
+    restored_count = 0
+    skipped_conflicts: list[dict[str, Any]] = []
+    now = utcnow()
+
+    for entry in obj_entries:
+        if not entry.entity_id or not entry.changes_json:
+            continue
+        obj = db.get(CollectionObject, int(entry.entity_id))
+        if obj is None:
+            continue
+        try:
+            changes = json.loads(entry.changes_json)
+        except ValueError:
+            continue
+        meta = changes.get("_meta") or {}
+        expected_ver = meta.get("new_version")
+        target_field = meta.get("target_field")
+        if expected_ver is not None and obj.version != int(expected_ver):
+            skipped_conflicts.append(
+                {"id": obj.id, "accession_number": obj.accession_number, "title": obj.title}
+            )
+            continue
+        if not target_field or target_field not in changes:
+            continue
+
+        old_val = changes[target_field].get("old")
+        new_val = changes[target_field].get("new")
+        cf_id = _parse_custom_field_id(target_field)
+        if cf_id is not None:
+            cfv = db.execute(
+                select(CustomFieldValue).where(
+                    CustomFieldValue.object_id == obj.id,
+                    CustomFieldValue.field_id == cf_id,
+                )
+            ).scalar_one_or_none()
+            if old_val is None or old_val == "":
+                if cfv is not None:
+                    db.delete(cfv)
+            else:
+                if cfv is None:
+                    db.add(
+                        CustomFieldValue(
+                            object_id=obj.id,
+                            field_id=cf_id,
+                            value_text=str(old_val),
+                        )
+                    )
+                else:
+                    cfv.value_text = str(old_val)
+        elif hasattr(obj, target_field):
+            setattr(obj, target_field, old_val)
+        else:
+            continue
+
+        obj.version += 1
+        obj.updated_at = now
+        if user is not None:
+            obj.updated_by = user.id
+        log_audit_event(
+            db,
+            user=user,
+            entity_type="object",
+            entity_id=obj.id,
+            action="vocab_undo_object",
+            batch_id=batch_id,
+            summary=f"Undid vocabulary merge ({batch_id}) on {obj.accession_number}",
+            changes={target_field: {"old": new_val, "new": old_val}},
+        )
+        restored_count += 1
+
+    # Remove auto-added synonym from target term if recorded in the summary entry
+    if summary_entry.changes_json:
+        try:
+            s_meta = json.loads(summary_entry.changes_json)
+        except ValueError:
+            s_meta = {}
+        added_syn = s_meta.get("added_synonym")
+        target_tid = s_meta.get("target_term_id")
+        if added_syn and target_tid:
+            t_row = db.get(VocabularyTerm, int(target_tid))
+            if t_row is not None and t_row.vocabulary_id == vocab.id and t_row.synonyms:
+                kept = [
+                    s
+                    for s in _split_csv_tokens(t_row.synonyms)
+                    if s.lower() != str(added_syn).lower()
+                ]
+                t_row.synonyms = _join_csv_tokens(kept)
+
+    log_audit_event(
+        db,
+        user=user,
+        entity_type="vocabulary",
+        entity_id=vocab.id,
+        action="undo_merge_term",
+        batch_id=batch_id,
+        summary=(
+            f"Undid vocabulary merge {batch_id} on '{vocab.name}' "
+            f"({restored_count} restored, {len(skipped_conflicts)} skipped)"
+        ),
+    )
+    db.commit()
+    return {
+        "batch_id": batch_id,
+        "restored_count": restored_count,
+        "skipped_conflicts": skipped_conflicts,
+    }
 
 
 def import_terms_csv(

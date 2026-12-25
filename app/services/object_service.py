@@ -36,6 +36,32 @@ from app.services.audit_service import log_audit_event
 from app.services.search_service import build_object_search, escape_like
 
 _YEAR_RE = re.compile(r"\b(1[0-9]{3}|20[0-9]{2})\b")
+_YEAR_OR_DECADE_RE = re.compile(r"(?<!\d)(1[0-9]{3}|20[0-9]{2})(s)?(?!\d)", re.IGNORECASE)
+_SHORT_YEAR_RANGE_RE = re.compile(
+    r"(?<!\d)(1[0-9]{3}|20[0-9]{2})\s*[-–—/]\s*(\d{2})(?!\d)(?!\s*[-–—/]\s*\d)"
+)
+_ERA_RANGE_RE = re.compile(
+    r"(?<!\d)"
+    r"(?P<pre1>A\.?\s*D\.?\s*)?(?P<y1>\d{1,4})\s*"
+    r"(?P<era1>B\.?\s*C\.?\s*E\.?|B\.?\s*C\.?|C\.?\s*E\.?|A\.?\s*D\.?)?"
+    r"\s*(?:[-–—/]|to)\s*"
+    r"(?P<pre2>A\.?\s*D\.?\s*)?(?P<y2>\d{1,4})\s*"
+    r"(?P<era2>B\.?\s*C\.?\s*E\.?|B\.?\s*C\.?|C\.?\s*E\.?|A\.?\s*D\.?)?"
+    r"(?!\w)",
+    re.IGNORECASE,
+)
+_ERA_DECADE_RE = re.compile(
+    r"(?<!\d)(?P<y>\d{1,4})s\s*(?P<era>B\.?\s*C\.?\s*E\.?|B\.?\s*C\.?|C\.?\s*E\.?|A\.?\s*D\.?)(?!\w)",
+    re.IGNORECASE,
+)
+_ERA_PREFIX_AD_RE = re.compile(
+    r"(?<!\w)A\.?\s*D\.?\s*(?P<y>\d{1,4})(?!\d)",
+    re.IGNORECASE,
+)
+_ERA_SINGLE_RE = re.compile(
+    r"(?<!\d)(?P<y>\d{1,4})\s*(?P<era>B\.?\s*C\.?\s*E\.?|B\.?\s*C\.?|C\.?\s*E\.?|A\.?\s*D\.?)(?!\w)",
+    re.IGNORECASE,
+)
 _SLUG_RE = re.compile(r"[^a-z0-9]+")
 
 DEFAULT_STATUS_OPTIONS = [
@@ -92,12 +118,76 @@ class ObjectSearchResult:
     parsed_chips: list[dict[str, str]] = field(default_factory=list)
 
 
+def _is_bce_marker(marker: str | None) -> bool:
+    if not marker:
+        return False
+    norm = marker.upper().replace(".", "").replace(" ", "")
+    return norm in ("BC", "BCE")
+
+
+def _extract_display_year_span(date_display: str) -> tuple[int | None, int | None]:
+    """Extract chronological (start_year, end_year) from common museum date notations."""
+    text = date_display.strip()
+    if not text:
+        return None, None
+
+    # 1. Explicit BCE/BC/CE/AD range (e.g. "1200-1150 BCE", "50 BCE - 20 CE", "100 B.C. to A.D. 50")
+    for m in _ERA_RANGE_RE.finditer(text):
+        pre1, era1, pre2, era2 = m.group("pre1"), m.group("era1"), m.group("pre2"), m.group("era2")
+        if not (pre1 or era1 or pre2 or era2):
+            continue
+        eff1 = era1 or pre1 or era2 or pre2
+        eff2 = era2 or pre2 or era1 or pre1
+        y1 = -int(m.group("y1")) if _is_bce_marker(eff1) else int(m.group("y1"))
+        y2 = -int(m.group("y2")) if _is_bce_marker(eff2) else int(m.group("y2"))
+        return min(y1, y2), max(y1, y2)
+
+    # 2. Decade with explicit BCE/BC/CE/AD (e.g. "500s BCE" -> -509..-500)
+    m_edec = _ERA_DECADE_RE.search(text)
+    if m_edec:
+        base = int(m_edec.group("y"))
+        if _is_bce_marker(m_edec.group("era")):
+            return -(base + 9), -base
+        return base, base + 9
+
+    # 3. Single year with explicit BCE/BC/CE/AD (e.g. "1200 BCE", "c. 500 BC", "79 CE", "AD 79")
+    m_esingle = _ERA_SINGLE_RE.search(text)
+    if m_esingle:
+        yr = int(m_esingle.group("y"))
+        signed = -yr if _is_bce_marker(m_esingle.group("era")) else yr
+        return signed, signed
+
+    m_pad = _ERA_PREFIX_AD_RE.search(text)
+    if m_pad:
+        yr = int(m_pad.group("y"))
+        return yr, yr
+
+    # 4. Two-digit range shorthand (e.g. "1939-45", "1914–18", "c. 1880-85"), avoiding YYYY-MM(-DD)
+    m_short = _SHORT_YEAR_RANGE_RE.search(text)
+    if m_short:
+        y1 = int(m_short.group(1))
+        y2_two = int(m_short.group(2))
+        if y2_two > (y1 % 100):
+            return y1, (y1 // 100) * 100 + y2_two
+
+    # 5. Four-digit years and decades, including "c1850", "ca.1850", "1850s", "1850s-1870s"
+    spans: list[tuple[int, int]] = []
+    for m_yr in _YEAR_OR_DECADE_RE.finditer(text):
+        y = int(m_yr.group(1))
+        is_decade = bool(m_yr.group(2))
+        spans.append((y, y + 9 if is_decade else y))
+    if spans:
+        return min(lo for lo, _ in spans), max(hi for _, hi in spans)
+
+    return None, None
+
+
 def parse_date_years(
     date_display: str | None,
     date_start_raw: str | int | None = None,
     date_end_raw: str | int | None = None,
 ) -> tuple[int | None, int | None]:
-    """Parse explicit start/end years or extract 4-digit years from date_display."""
+    """Parse explicit start/end years or extract chronological years from date_display."""
     start_val: int | None = None
     end_val: int | None = None
 
@@ -114,11 +204,7 @@ def parse_date_years(
             raise ValueError("End year must be a whole number (e.g. 1895).") from exc
 
     if start_val is None and end_val is None and date_display:
-        years = [int(m) for m in _YEAR_RE.findall(date_display)]
-        if len(years) == 1:
-            start_val = end_val = years[0]
-        elif len(years) >= 2:
-            start_val, end_val = min(years[0], years[-1]), max(years[0], years[-1])
+        start_val, end_val = _extract_display_year_span(date_display)
 
     if start_val is not None and end_val is None:
         end_val = start_val

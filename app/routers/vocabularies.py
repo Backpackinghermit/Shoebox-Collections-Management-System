@@ -22,11 +22,13 @@ from app.services.vocabulary_service import (
     import_terms_csv,
     list_linkable_fields,
     list_linked_field_owners,
+    list_recent_vocab_merges,
     list_terms_tree,
     list_vocabularies_with_counts,
     merge_or_replace_object_value,
     scan_uncontrolled_values,
     suggest_terms_for_field,
+    undo_vocabulary_merge,
     update_term,
     update_vocabulary,
 )
@@ -44,6 +46,7 @@ _FLASH_MESSAGES: dict[str, str] = {
     "term_deleted": "Term deleted.",
     "term_adopted": "Value adopted as an approved vocabulary term.",
     "merged": "Merged uncontrolled value across matching objects.",
+    "merge_undone": "Undid vocabulary merge and restored prior object values.",
     "imported": "Imported vocabulary terms from CSV.",
 }
 
@@ -103,6 +106,7 @@ def vocabularies_page(
     terms = list_terms_tree(db, selected, q=q) if selected else []
     all_terms_for_parent = list_terms_tree(db, selected, q="") if selected else []
     uncontrolled = scan_uncontrolled_values(db, selected) if selected else []
+    recent_merges = list_recent_vocab_merges(db, selected.id) if selected else []
 
     return request.app.state.templates.TemplateResponse(
         request,
@@ -120,6 +124,7 @@ def vocabularies_page(
             "terms": terms,
             "all_terms_for_parent": all_terms_for_parent,
             "uncontrolled": uncontrolled,
+            "recent_merges": recent_merges,
             "controlled_fields": list_linkable_fields(db),
             "linked_field_owners": list_linked_field_owners(db),
             "filter_q": q,
@@ -332,7 +337,7 @@ def merge_uncontrolled_value_route(
     vocab_id: int,
     source_value: str = Form(...),
     target_term_id: int = Form(...),
-    save_as_synonym: str = Form("true"),
+    save_as_synonym: str | None = Form(None),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_admin),
 ):
@@ -355,3 +360,21 @@ def merge_uncontrolled_value_route(
     except ValueError as exc:
         return _redirect_vocab(vocab.id, err=str(exc))
     return _redirect_vocab(vocab.id, msg="merged")
+
+
+@router.post("/vocabularies/{vocab_id}/merge/{batch_id}/undo")
+def undo_vocabulary_merge_route(
+    vocab_id: int,
+    batch_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_admin),
+):
+    _require_vocabularies_enabled(db)
+    vocab = db.get(Vocabulary, vocab_id)
+    if vocab is None:
+        raise HTTPException(status_code=404, detail="Vocabulary not found.")
+    try:
+        undo_vocabulary_merge(db, vocab=vocab, batch_id=batch_id, user=current_user)
+    except (LookupError, ValueError) as exc:
+        return _redirect_vocab(vocab.id, err=str(exc))
+    return _redirect_vocab(vocab.id, msg="merge_undone")
