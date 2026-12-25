@@ -19,7 +19,9 @@ from app.models import (
     User,
     Vocabulary,
     VocabularyTerm,
+    utcnow,
 )
+from app.modules import is_module_enabled
 from app.services.audit_service import log_audit_event
 from app.services.object_service import create_custom_field_definition
 
@@ -30,7 +32,6 @@ CONTROLLED_OBJECT_FIELDS: list[tuple[str, str, bool]] = [
     ("keywords", "Keywords", True),
     ("maker", "Maker / Culture", False),
     ("condition", "Condition", False),
-    ("status", "Status", False),
     ("credit_line", "Credit Line", False),
 ]
 CONTROLLED_FIELD_MAP: dict[str, tuple[str, bool]] = {
@@ -612,6 +613,7 @@ def merge_or_replace_object_value(
         raise ValueError("Source value is required.")
 
     updated_count = 0
+    now = utcnow()
     cf_id = _parse_custom_field_id(vocab.target_field)
     if cf_id is not None:
         cf_rows = list(
@@ -630,6 +632,9 @@ def merge_or_replace_object_value(
                 obj = db.get(CollectionObject, cfv.object_id)
                 if obj is not None:
                     obj.version += 1
+                    obj.updated_at = now
+                    if user is not None:
+                        obj.updated_by = user.id
                 updated_count += 1
     else:
         is_multi = CONTROLLED_FIELD_MAP[vocab.target_field][1]
@@ -652,11 +657,17 @@ def merge_or_replace_object_value(
                 if replaced:
                     setattr(obj, vocab.target_field, _join_csv_tokens(new_tokens))
                     obj.version += 1
+                    obj.updated_at = now
+                    if user is not None:
+                        obj.updated_by = user.id
                     updated_count += 1
             else:
                 if str(current).strip() == src_clean:
                     setattr(obj, vocab.target_field, target_term.term)
                     obj.version += 1
+                    obj.updated_at = now
+                    if user is not None:
+                        obj.updated_by = user.id
                     updated_count += 1
 
     if save_as_synonym and src_clean.lower() != target_term.term.lower():
@@ -833,3 +844,114 @@ def suggest_terms_for_field(db: Session, *, field_name: str, q: str = "", limit:
             if len(matches) >= limit:
                 break
     return matches
+
+
+def validate_and_normalize_strict_vocabulary_value(
+    db: Session,
+    *,
+    target_field: str,
+    raw_value: str | None,
+) -> str | None:
+    """Validate and canonicalize a field value when linked to a strict-mode vocabulary."""
+    if raw_value is None or not str(raw_value).strip():
+        return raw_value
+    if not is_module_enabled(db, "vocabularies"):
+        return raw_value
+
+    vocab = db.execute(
+        select(Vocabulary).where(
+            Vocabulary.target_field == target_field,
+            Vocabulary.mode == "strict",
+        )
+    ).scalar_one_or_none()
+    if vocab is None:
+        return raw_value
+
+    active_terms = list(
+        db.execute(
+            select(VocabularyTerm).where(
+                VocabularyTerm.vocabulary_id == vocab.id,
+                VocabularyTerm.is_active.is_(True),
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if not active_terms:
+        raise ValueError(
+            f"Strict vocabulary '{vocab.name}' has no active approved terms yet."
+        )
+
+    canonical_by_lower: dict[str, str] = {
+        t.term.strip().lower(): t.term for t in active_terms
+    }
+    syn_to_canonical: dict[str, str] = {}
+    for t in active_terms:
+        for syn in _split_csv_tokens(t.synonyms):
+            syn_to_canonical.setdefault(syn.lower(), t.term)
+
+    is_multi = (
+        CONTROLLED_FIELD_MAP[target_field][1]
+        if target_field in CONTROLLED_FIELD_MAP
+        else False
+    )
+    if is_multi:
+        resolved_tokens: list[str] = []
+        for tok in _split_csv_tokens(str(raw_value)):
+            low = tok.lower()
+            canon = canonical_by_lower.get(low) or syn_to_canonical.get(low)
+            if canon is None:
+                raise ValueError(
+                    f"'{tok}' is not an approved term in strict vocabulary '{vocab.name}'."
+                )
+            resolved_tokens.append(canon)
+        return _join_csv_tokens(resolved_tokens)
+
+    clean = str(raw_value).strip()
+    low = clean.lower()
+    canon = canonical_by_lower.get(low) or syn_to_canonical.get(low)
+    if canon is None:
+        raise ValueError(
+            f"'{clean}' is not an approved term in strict vocabulary '{vocab.name}'."
+        )
+    return canon
+
+
+def validate_strict_vocabularies_for_object(
+    db: Session,
+    *,
+    core_data: dict[str, Any],
+    custom_inputs: dict[int, str] | None = None,
+    changed_core_fields: set[str] | None = None,
+    changed_custom_ids: set[int] | None = None,
+) -> tuple[dict[str, Any], dict[int, str] | None]:
+    """Validate and normalize core and custom text fields against strict-mode vocabularies."""
+    if not is_module_enabled(db, "vocabularies"):
+        return core_data, custom_inputs
+
+    out_core = dict(core_data)
+    for field_key in CONTROLLED_FIELD_MAP:
+        if changed_core_fields is not None and field_key not in changed_core_fields:
+            continue
+        if field_key in out_core and out_core[field_key] not in (None, ""):
+            out_core[field_key] = validate_and_normalize_strict_vocabulary_value(
+                db,
+                target_field=field_key,
+                raw_value=str(out_core[field_key]),
+            )
+
+    if custom_inputs is None:
+        return out_core, None
+
+    out_custom = dict(custom_inputs)
+    for fid, raw_val in list(out_custom.items()):
+        if changed_custom_ids is not None and fid not in changed_custom_ids:
+            continue
+        if raw_val not in (None, ""):
+            normalized = validate_and_normalize_strict_vocabulary_value(
+                db,
+                target_field=f"{CUSTOM_FIELD_PREFIX}{fid}",
+                raw_value=str(raw_val),
+            )
+            out_custom[fid] = normalized if normalized is not None else ""
+    return out_core, out_custom

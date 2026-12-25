@@ -16,6 +16,7 @@ from app.models import ImportMapping, ObjectList, User
 from app.modules import get_enabled_modules
 from app.security import get_db, require_admin
 from app.services.export_service import export_collection_csv, export_collection_xlsx
+from app.services.media_service import read_upload_bounded
 from app.services.import_service import (
     CORE_IMPORT_FIELDS,
     apply_saved_mapping_to_headers,
@@ -39,6 +40,8 @@ from app.services.object_service import (
 from app.services.setup_service import get_setting, is_setup_completed
 
 router = APIRouter()
+
+MAX_SPREADSHEET_IMPORT_BYTES = 50 * 1024 * 1024  # 50 MB
 
 _EXPIRED_URL = "/settings/import-export?err=Import+session+expired+or+not+found.+Please+upload+the+file+again."
 
@@ -94,8 +97,10 @@ async def upload_import_file_route(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_admin),
 ):
-    raw_bytes = await file.read()
     try:
+        raw_bytes = await read_upload_bounded(
+            file, MAX_SPREADSHEET_IMPORT_BYTES, label="Spreadsheet"
+        )
         sess = create_import_session(
             request.app.state.config,
             filename=file.filename or "upload.csv",

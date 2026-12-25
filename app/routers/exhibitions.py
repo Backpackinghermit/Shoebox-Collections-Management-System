@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.models import Exhibition, User
 from app.modules import get_enabled_modules, is_module_enabled
-from app.security import get_db, require_user
+from app.security import get_db, require_editor, require_user
 from app.services.exhibition_service import (
     ExhibitionLockError,
     add_objects_to_exhibition,
@@ -156,7 +156,7 @@ def create_exhibition_route(
     search_q: str = Form(""),
     search_scope: str = Form("all"),
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_editor),
 ):
     if not is_module_enabled(db, "exhibitions"):
         return RedirectResponse(url="/", status_code=303)
@@ -202,7 +202,7 @@ def update_exhibition_route(
     status: str = Form("planned"),
     notes: str = Form(""),
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_editor),
 ):
     if not is_module_enabled(db, "exhibitions"):
         return RedirectResponse(url="/", status_code=303)
@@ -261,7 +261,7 @@ def update_exhibition_route(
 def delete_exhibition_route(
     exhibition_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_editor),
 ):
     if not is_module_enabled(db, "exhibitions"):
         return RedirectResponse(url="/", status_code=303)
@@ -277,7 +277,7 @@ async def add_objects_to_exhibition_route(
     request: Request,
     exhibition_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_editor),
 ):
     if not is_module_enabled(db, "exhibitions"):
         return RedirectResponse(url="/", status_code=303)
@@ -307,7 +307,7 @@ def update_exhibition_item_route(
     prep_status: str = Form("not_started"),
     notes: str = Form(""),
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_editor),
 ):
     if not is_module_enabled(db, "exhibitions"):
         return RedirectResponse(url="/", status_code=303)
@@ -336,7 +336,7 @@ def move_exhibition_item_route(
     item_id: int,
     direction: str = Form(...),
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_editor),
 ):
     if not is_module_enabled(db, "exhibitions"):
         return RedirectResponse(url="/", status_code=303)
@@ -356,7 +356,7 @@ def reorder_exhibition_items_route(
     exhibition_id: int,
     ordered_ids: str = Form(...),
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_editor),
 ):
     if not is_module_enabled(db, "exhibitions"):
         return RedirectResponse(url="/", status_code=303)
@@ -372,7 +372,7 @@ def remove_exhibition_item_route(
     exhibition_id: int,
     item_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_editor),
 ):
     if not is_module_enabled(db, "exhibitions"):
         return RedirectResponse(url="/", status_code=303)

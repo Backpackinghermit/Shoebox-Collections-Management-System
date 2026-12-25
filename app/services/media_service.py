@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import io
 import logging
-import mimetypes
 import os
 import re
 import uuid
@@ -77,6 +76,7 @@ _UPLOAD_CHUNK_BYTES = 1024 * 1024  # 1 MiB
 THUMB_SIZE = (240, 240)
 PREVIEW_SIZE = (1600, 1600)
 PREVIEW_QUALITY = 85
+Image.MAX_IMAGE_PIXELS = 250_000_000  # 250 MP ceiling (safe for stitched scans, stops bombs)
 
 _SAFE_FILENAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
 
@@ -130,7 +130,7 @@ def ensure_image_preview(config: AppConfig, file_path: str) -> Path:
         finally:
             tmp_path.unlink(missing_ok=True)
         return preview_abs
-    except (UnidentifiedImageError, OSError, ValueError):
+    except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError):
         return orig_abs
 
 
@@ -167,6 +167,8 @@ def add_object_image(
             thumb_buf = io.BytesIO()
             thumb.save(thumb_buf, format="PNG")
             thumb_bytes = thumb_buf.getvalue()
+    except Image.DecompressionBombError as exc:
+        raise ValueError("Image dimensions exceed the maximum safe pixel limit (250 MP).") from exc
     except (UnidentifiedImageError, OSError) as exc:
         raise ValueError("Uploaded file is not a valid image.") from exc
 
@@ -384,6 +386,27 @@ def delete_object_image(
             pass
 
 
+async def read_upload_bounded(
+    upload_file: Any,
+    max_bytes: int,
+    *,
+    label: str = "File",
+) -> bytes:
+    """Read an UploadFile into memory in chunks while aborting immediately past `max_bytes`."""
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        chunk = await upload_file.read(_UPLOAD_CHUNK_BYTES)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > max_bytes:
+            limit_mb = max(1, max_bytes // (1024 * 1024))
+            raise ValueError(f"{label} exceeds the {limit_mb} MB upload limit.")
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
 async def stream_upload_to_path(
     upload_file: Any,
     dest_path: Path,
@@ -475,6 +498,8 @@ def add_object_document(
         doc_abs.write_bytes(data_bytes)
         file_size = len(data_bytes)
         sha256 = hashlib.sha256(data_bytes).hexdigest()
+
+    import mimetypes
 
     guessed_mime, _ = mimetypes.guess_type(safe_orig)
     mime = content_type or guessed_mime or "application/octet-stream"

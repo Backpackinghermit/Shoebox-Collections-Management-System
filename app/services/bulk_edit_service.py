@@ -209,6 +209,20 @@ def preview_bulk_edit(
                     )
             elif field == "date_display":
                 parse_date_years(new_raw)
+            elif new_raw not in (None, "") and (old_raw or "") != (new_raw or ""):
+                from app.services.vocabulary_service import (
+                    CUSTOM_FIELD_PREFIX,
+                    validate_and_normalize_strict_vocabulary_value,
+                )
+
+                v_target = (
+                    f"{CUSTOM_FIELD_PREFIX}{field.split(':', 1)[1]}"
+                    if field.startswith("cf:")
+                    else field
+                )
+                new_raw = validate_and_normalize_strict_vocabulary_value(
+                    db, target_field=v_target, raw_value=str(new_raw)
+                )
             after_str = str(new_raw) if new_raw not in (None, "") else "—"
             changed = (old_raw or "") != (new_raw or "")
 
@@ -334,6 +348,20 @@ def apply_bulk_edit(
             if field == "status":
                 new_raw = _enforce_deaccession_transition(
                     old_status=old_raw, new_status=str(new_raw or ""), user=user
+                )
+            elif new_raw not in (None, ""):
+                from app.services.vocabulary_service import (
+                    CUSTOM_FIELD_PREFIX,
+                    validate_and_normalize_strict_vocabulary_value,
+                )
+
+                v_target = (
+                    f"{CUSTOM_FIELD_PREFIX}{field.split(':', 1)[1]}"
+                    if field.startswith("cf:")
+                    else field
+                )
+                new_raw = validate_and_normalize_strict_vocabulary_value(
+                    db, target_field=v_target, raw_value=str(new_raw)
                 )
 
             change_log_entry: dict[str, Any] = {

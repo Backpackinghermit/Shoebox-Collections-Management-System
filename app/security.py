@@ -37,6 +37,13 @@ def _hash_token(raw_token: str) -> str:
     return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
 
 
+def prune_expired_sessions(db: Session) -> int:
+    """Delete expired UserSession rows so the table does not grow unboundedly."""
+    now = datetime.now(timezone.utc)
+    result = db.execute(delete(UserSession).where(UserSession.expires_at <= now))
+    return int(result.rowcount or 0)
+
+
 def create_user_session(
     db: Session,
     user: User,
@@ -46,6 +53,7 @@ def create_user_session(
     user_agent: str | None = None,
 ) -> str:
     """Create a persistent session row and return the raw cookie token."""
+    prune_expired_sessions(db)
     raw_token = secrets.token_urlsafe(32)
     now = datetime.now(timezone.utc)
     sess = UserSession(
@@ -97,22 +105,54 @@ def resolve_session_user(db: Session, raw_token: str | None) -> User | None:
 
 
 class LoginRateLimiter:
-    """Simple in-memory sliding-window rate limiter for login attempts."""
+    """In-memory sliding-window rate limiter for per-(IP, username) and per-IP login attempts."""
 
-    def __init__(self, max_attempts: int = 8, window_seconds: int = 300) -> None:
+    def __init__(
+        self,
+        max_attempts: int = 8,
+        max_ip_attempts: int = 25,
+        window_seconds: int = 300,
+    ) -> None:
         self.max_attempts = max_attempts
+        self.max_ip_attempts = max_ip_attempts
         self.window_seconds = window_seconds
         self._attempts: dict[str, list[float]] = defaultdict(list)
+        self._ip_attempts: dict[str, list[float]] = defaultdict(list)
 
-    def is_blocked(self, key: str) -> bool:
+    def _prune_map(self, mapping: dict[str, list[float]], cutoff: float) -> None:
+        if len(mapping) <= 256:
+            return
+        stale_keys = [k for k, vals in mapping.items() if not any(t > cutoff for t in vals)]
+        for k in stale_keys:
+            mapping.pop(k, None)
+
+    def _recent_count(self, mapping: dict[str, list[float]], key: str, cutoff: float) -> int:
+        vals = mapping.get(key)
+        if not vals:
+            return 0
+        recent = [t for t in vals if t > cutoff]
+        if recent:
+            mapping[key] = recent
+        else:
+            mapping.pop(key, None)
+        return len(recent)
+
+    def is_blocked(self, key: str, *, ip: str | None = None) -> bool:
         now = time.monotonic()
         cutoff = now - self.window_seconds
-        recent = [t for t in self._attempts[key] if t > cutoff]
-        self._attempts[key] = recent
-        return len(recent) >= self.max_attempts
+        self._prune_map(self._attempts, cutoff)
+        self._prune_map(self._ip_attempts, cutoff)
+        if self._recent_count(self._attempts, key, cutoff) >= self.max_attempts:
+            return True
+        if ip and self._recent_count(self._ip_attempts, ip, cutoff) >= self.max_ip_attempts:
+            return True
+        return False
 
-    def record_failure(self, key: str) -> None:
-        self._attempts[key].append(time.monotonic())
+    def record_failure(self, key: str, *, ip: str | None = None) -> None:
+        now = time.monotonic()
+        self._attempts[key].append(now)
+        if ip:
+            self._ip_attempts[ip].append(now)
 
     def reset(self, key: str) -> None:
         self._attempts.pop(key, None)

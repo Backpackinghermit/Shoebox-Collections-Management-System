@@ -20,6 +20,7 @@ from app.modules import MODULE_PRESETS, detect_active_preset, get_enabled_module
 from app.security import create_user_session, get_db, require_admin
 from app.services.audit_service import log_audit_event
 from app.services.backup_service import (
+    MAX_RESTORE_UNCOMPRESSED_BYTES,
     browse_host_directories,
     clear_backup_error,
     create_backup_file_for_download,
@@ -276,13 +277,14 @@ def update_user_route(
 
 @router.post("/settings/users/{user_id}/reset-password")
 def reset_user_password_route(
+    request: Request,
     user_id: int,
     new_password: str = Form(...),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_admin),
 ):
     try:
-        reset_user_password(
+        target = reset_user_password(
             db,
             target_user_id=user_id,
             new_password=new_password,
@@ -290,7 +292,25 @@ def reset_user_password_route(
         )
     except (LookupError, ValueError) as exc:
         return _redirect_with_error("/settings/users", exc)
-    return RedirectResponse(url="/settings/users?msg=password_reset", status_code=303)
+    response = RedirectResponse(url="/settings/users?msg=password_reset", status_code=303)
+    if target.id == current_user.id:
+        config = request.app.state.config
+        new_token = create_user_session(
+            db,
+            target,
+            max_age_seconds=config.session_max_age_seconds,
+            ip_address=request.client.host if request.client else None,
+            user_agent=request.headers.get("user-agent"),
+        )
+        response.set_cookie(
+            key=config.session_cookie_name,
+            value=new_token,
+            max_age=config.session_max_age_seconds,
+            httponly=True,
+            samesite="lax",
+            secure=request.url.scheme == "https",
+        )
+    return response
 
 
 # ---------------------------------------------------------------------------
@@ -505,11 +525,17 @@ def settings_features_page(
 @router.post("/settings/features/preset/{preset_key}")
 def apply_feature_preset_route(
     preset_key: str,
+    acknowledge_warnings: str | None = Form(None),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_admin),
 ):
     try:
-        apply_feature_preset(db, preset_key=preset_key, actor=current_user)
+        apply_feature_preset(
+            db,
+            preset_key=preset_key,
+            acknowledge_warnings=(acknowledge_warnings == "true"),
+            actor=current_user,
+        )
     except (LookupError, ValueError) as exc:
         return _redirect_with_error("/settings/features", exc)
     return RedirectResponse(url="/settings/features?msg=preset_applied", status_code=303)
@@ -867,6 +893,11 @@ async def restore_backup_archive_route(
                     break
                 out_fh.write(chunk)
                 total_written += len(chunk)
+                if total_written > MAX_RESTORE_UNCOMPRESSED_BYTES:
+                    limit_gib = MAX_RESTORE_UNCOMPRESSED_BYTES / (1024**3)
+                    raise ValueError(
+                        f"Uploaded backup archive exceeds the configured {limit_gib:.0f} GiB safety limit."
+                    )
         if total_written == 0:
             raise ValueError("Uploaded backup file is empty.")
 

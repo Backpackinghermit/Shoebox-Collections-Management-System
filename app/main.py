@@ -4,8 +4,11 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
+import logging
 from pathlib import Path
+import shutil
 import sqlite3
+import threading
 import time
 
 from alembic import command
@@ -17,12 +20,12 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from app.config import AppConfig, get_bundle_root, load_config
-from app.database import create_db_engine, create_session_factory
+from app.database import Base, create_db_engine, create_session_factory
 from app.models import User
 from app.modules import OPTIONAL_MODULES
 from app.routers import accessions, auth, condition_checks, exhibitions, imports, loans, objects, recent, reports, settings, setup, vocabularies
 from app.security import LoginRateLimiter, hash_password, require_user, resolve_session_user
-from app.services.backup_service import BackupScheduler, get_backup_error_state
+from app.services.backup_service import _BACKUP_LOCK, BackupScheduler, get_backup_error_state
 from app.services.media_service import SAFE_INLINE_IMAGE_EXTENSIONS, audit_existing_image_files
 from app.services.network_service import is_request_host_and_origin_allowed
 from app.services.seed_service import seed_demo_data
@@ -136,6 +139,89 @@ def _ensure_demo_seeded(session_factory, config: AppConfig) -> None:
             seed_demo_data(db, config, count=60, generate_images=True)
 
 
+_demo_logger = logging.getLogger(__name__)
+
+
+def reset_demo_environment(engine, session_factory, config: AppConfig) -> None:
+    """Wipe all demo data/media and re-seed fresh sample data (only allowed in demo mode)."""
+    if not config.demo_mode:
+        raise RuntimeError("Demo reset is only allowed when COLLECTIONS_DEMO_MODE is enabled.")
+
+    with _BACKUP_LOCK:
+        with engine.connect() as conn:
+            is_sqlite = engine.dialect.name == "sqlite"
+            if is_sqlite:
+                conn.exec_driver_sql("PRAGMA foreign_keys = OFF")
+            try:
+                for table in reversed(Base.metadata.sorted_tables):
+                    conn.execute(table.delete())
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+            finally:
+                if is_sqlite:
+                    conn.exec_driver_sql("PRAGMA foreign_keys = ON")
+        engine.dispose()
+
+        for subdir in (
+            config.images_dir,
+            config.thumbs_dir,
+            config.previews_dir,
+            config.docs_dir,
+            config.data_dir / "imports_staging",
+        ):
+            if subdir.is_dir():
+                for child in list(subdir.iterdir()):
+                    if child.is_dir():
+                        shutil.rmtree(child, ignore_errors=True)
+                    else:
+                        try:
+                            child.unlink()
+                        except OSError:
+                            pass
+            else:
+                subdir.mkdir(parents=True, exist_ok=True)
+
+        _ensure_demo_seeded(session_factory, config)
+
+
+class DemoResetScheduler:
+    """Background daemon that periodically resets the database in public demo mode."""
+
+    def __init__(self, engine, session_factory, config: AppConfig) -> None:
+        self._engine = engine
+        self._session_factory = session_factory
+        self._config = config
+        self._interval = max(60.0, float(config.demo_reset_minutes) * 60.0)
+        self._stop_event = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def start(self) -> None:
+        if self._thread is not None and self._thread.is_alive():
+            return
+        self._stop_event.clear()
+        self._thread = threading.Thread(
+            target=self._loop,
+            name="collections-demo-reset",
+            daemon=True,
+        )
+        self._thread.start()
+
+    def stop(self, timeout: float = 2.0) -> None:
+        self._stop_event.set()
+        if self._thread is not None and self._thread.is_alive():
+            self._thread.join(timeout=timeout)
+
+    def _loop(self) -> None:
+        while not self._stop_event.wait(self._interval):
+            try:
+                reset_demo_environment(self._engine, self._session_factory, self._config)
+                _demo_logger.info("Public demo database reset completed.")
+            except Exception:
+                _demo_logger.exception("Public demo database reset failed.")
+
+
 def create_app(
     data_dir: Path | str | None = None,
     *,
@@ -153,14 +239,19 @@ def create_app(
     if config.demo_mode:
         _ensure_demo_seeded(session_factory, config)
     scheduler = BackupScheduler(session_factory, config, check_interval_seconds=60.0)
+    demo_scheduler = DemoResetScheduler(engine, session_factory, config) if config.demo_mode else None
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         if enable_scheduler:
             scheduler.start()
+            if demo_scheduler is not None:
+                demo_scheduler.start()
         try:
             yield
         finally:
+            if demo_scheduler is not None:
+                demo_scheduler.stop()
             scheduler.stop()
             engine.dispose()
 
@@ -170,6 +261,12 @@ def create_app(
     app.state.session_factory = session_factory
     app.state.login_limiter = LoginRateLimiter()
     app.state.backup_scheduler = scheduler
+    app.state.demo_reset_scheduler = demo_scheduler
+    app.state.reset_demo = (
+        (lambda: reset_demo_environment(engine, session_factory, config))
+        if config.demo_mode
+        else None
+    )
     app.state.run_migrations = run_migrations
     app.state.allowed_hosts_cache = ("", 0.0)
 
@@ -183,6 +280,7 @@ def create_app(
                     status_code=403,
                 )
 
+            cached_val = ""
             if not config.demo_mode:
                 cached_val, expires_mono = app.state.allowed_hosts_cache
                 now_mono = time.monotonic()
@@ -191,14 +289,20 @@ def create_app(
                         cached_val = get_setting(db, "allowed_hosts", "")
                     app.state.allowed_hosts_cache = (cached_val, now_mono + 2.0)
 
-                ok, reason = is_request_host_and_origin_allowed(
-                    method=request.method,
-                    host_header=request.headers.get("host"),
-                    origin_header=request.headers.get("origin"),
-                    allowed_hosts_raw=cached_val,
-                )
-                if not ok:
-                    return PlainTextResponse(reason, status_code=400)
+            req_scheme = (
+                request.headers.get("x-forwarded-proto") or request.url.scheme
+            ).split(",")[0].strip()
+            ok, reason = is_request_host_and_origin_allowed(
+                method=request.method,
+                host_header=request.headers.get("host"),
+                origin_header=request.headers.get("origin"),
+                allowed_hosts_raw=cached_val,
+                referer_header=request.headers.get("referer"),
+                request_scheme=req_scheme,
+                enforce_host_allowlist=not config.demo_mode,
+            )
+            if not ok:
+                return PlainTextResponse(reason, status_code=400)
 
             # Enforce read-only 'viewer' role across all mutating endpoints
             if request.method in ("POST", "PUT", "DELETE", "PATCH") and path not in (

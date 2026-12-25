@@ -79,13 +79,13 @@ def setup_submit(
     if is_setup_completed(db):
         return RedirectResponse(url="/", status_code=303)
 
-    if len(admin_password) < 8 or not admin_username.strip():
+    def _render_error(msg: str):
         return request.app.state.templates.TemplateResponse(
             request,
             "setup.html",
             {
                 "current_user": None,
-                "error": "Please enter a username and a password of at least 8 characters.",
+                "error": msg,
                 "form": {
                     "institution_name": institution_name,
                     "admin_username": admin_username,
@@ -103,27 +103,35 @@ def setup_submit(
                 },
                 "default_backup_dir": str(request.app.state.config.backups_dir),
                 "optional_modules": list(OPTIONAL_MODULES.values()),
+                "module_presets": MODULE_PRESETS,
                 "network_info": get_network_panel_context(db, request.app.state.config),
             },
             status_code=400,
         )
 
+    if len(admin_password) < 8 or not admin_username.strip():
+        return _render_error("Please enter a username and a password of at least 8 characters.")
+
     config = request.app.state.config
-    admin = complete_initial_setup(
-        db,
-        config,
-        institution_name=institution_name,
-        admin_username=admin_username,
-        admin_display_name=admin_display_name,
-        admin_password=admin_password,
-        enable_exhibitions=enable_exhibitions == "true",
-        enable_loans=enable_loans == "true",
-        enable_accessions=enable_accessions == "true",
-        enable_condition_reports=enable_condition_reports == "true",
-        enable_vocabularies=enable_vocabularies == "true",
-        backup_frequency=backup_frequency,
-        backup_dir=(backup_dir or "").strip() or None,
-    )
+    try:
+        admin = complete_initial_setup(
+            db,
+            config,
+            institution_name=institution_name,
+            admin_username=admin_username,
+            admin_display_name=admin_display_name,
+            admin_password=admin_password,
+            enable_exhibitions=enable_exhibitions == "true",
+            enable_loans=enable_loans == "true",
+            enable_accessions=enable_accessions == "true",
+            enable_condition_reports=enable_condition_reports == "true",
+            enable_vocabularies=enable_vocabularies == "true",
+            backup_frequency=backup_frequency,
+            backup_dir=(backup_dir or "").strip() or None,
+        )
+    except ValueError as exc:
+        db.rollback()
+        return _render_error(str(exc))
 
     token = create_user_session(
         db,

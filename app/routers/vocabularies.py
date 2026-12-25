@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from app.models import User, Vocabulary, VocabularyTerm
 from app.modules import get_enabled_modules, is_module_enabled
 from app.security import get_db, require_admin, require_user
+from app.services.media_service import read_upload_bounded
 from app.services.setup_service import get_setting, is_setup_completed
 from app.services.vocabulary_service import (
     add_term,
@@ -31,6 +32,8 @@ from app.services.vocabulary_service import (
 )
 
 router = APIRouter()
+
+MAX_VOCAB_CSV_BYTES = 20 * 1024 * 1024  # 20 MB
 
 _FLASH_MESSAGES: dict[str, str] = {
     "vocab_created": "Vocabulary created.",
@@ -298,8 +301,8 @@ async def import_terms_csv_route(
     vocab = db.get(Vocabulary, vocab_id)
     if vocab is None:
         raise HTTPException(status_code=404, detail="Vocabulary not found.")
-    raw = await file.read()
     try:
+        raw = await read_upload_bounded(file, MAX_VOCAB_CSV_BYTES, label="Vocabulary CSV")
         import_terms_csv(db, vocab=vocab, raw_bytes=raw, user=current_user)
     except ValueError as exc:
         return _redirect_vocab(vocab.id, err=str(exc))

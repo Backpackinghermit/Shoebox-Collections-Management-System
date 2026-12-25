@@ -407,6 +407,11 @@ def create_object(
     cleaned["status"] = _enforce_deaccession_transition(
         old_status=None, new_status=cleaned["status"], user=user
     )
+    from app.services.vocabulary_service import validate_strict_vocabularies_for_object
+
+    cleaned, custom_inputs = validate_strict_vocabularies_for_object(
+        db, core_data=cleaned, custom_inputs=custom_inputs
+    )
 
     dup = db.execute(
         select(CollectionObject.id).where(
@@ -517,6 +522,27 @@ def update_object(
     cleaned = _validate_core_payload(data)
     cleaned["status"] = _enforce_deaccession_transition(
         old_status=obj.status, new_status=cleaned["status"], user=user
+    )
+    from app.services.vocabulary_service import (
+        CONTROLLED_FIELD_MAP,
+        validate_strict_vocabularies_for_object,
+    )
+
+    changed_core = {
+        k for k in CONTROLLED_FIELD_MAP if getattr(obj, k, None) != cleaned.get(k)
+    }
+    changed_cf: set[int] = set()
+    if custom_inputs is not None:
+        existing_by_fid = {cv.field_id: (cv.value_text or "").strip() for cv in obj.custom_values}
+        for fid, raw_val in custom_inputs.items():
+            if existing_by_fid.get(fid, "") != str(raw_val or "").strip():
+                changed_cf.add(fid)
+    cleaned, custom_inputs = validate_strict_vocabularies_for_object(
+        db,
+        core_data=cleaned,
+        custom_inputs=custom_inputs,
+        changed_core_fields=changed_core,
+        changed_custom_ids=changed_cf,
     )
 
     dup = db.execute(

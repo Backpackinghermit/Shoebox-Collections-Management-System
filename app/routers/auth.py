@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models import User
@@ -57,7 +57,9 @@ def demo_one_click_login(
 
     role_map = {"admin": "admin", "editor": "volunteer", "viewer": "viewer"}
     target_username = role_map.get(role.strip().lower(), "admin")
-    user = db.execute(select(User).where(User.username == target_username)).scalar_one_or_none()
+    user = db.execute(
+        select(User).where(func.lower(User.username) == target_username.lower())
+    ).scalar_one_or_none()
     if user is None or not user.is_active:
         raise HTTPException(status_code=404, detail="Demo account not found.")
 
@@ -95,7 +97,7 @@ def login_submit(
     client_ip = request.client.host if request.client else "unknown"
     rate_key = f"{client_ip}:{username.strip().lower()}"
 
-    if limiter.is_blocked(rate_key):
+    if limiter.is_blocked(rate_key, ip=client_ip):
         return request.app.state.templates.TemplateResponse(
             request,
             "login.html",
@@ -107,9 +109,11 @@ def login_submit(
             status_code=429,
         )
 
-    user = db.execute(select(User).where(User.username == username.strip())).scalar_one_or_none()
+    user = db.execute(
+        select(User).where(func.lower(User.username) == username.strip().lower())
+    ).scalar_one_or_none()
     if user is None or not user.is_active or not verify_password(password, user.password_hash):
-        limiter.record_failure(rate_key)
+        limiter.record_failure(rate_key, ip=client_ip)
         return request.app.state.templates.TemplateResponse(
             request,
             "login.html",

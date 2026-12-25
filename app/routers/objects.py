@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlparse
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
@@ -29,11 +29,13 @@ from app.services.location_service import (
     move_object_location,
 )
 from app.services.media_service import (
+    MAX_IMAGE_BYTES,
     add_object_document_from_upload,
     add_object_image,
     delete_object_document,
     delete_object_image,
     ensure_image_preview,
+    read_upload_bounded,
     reorder_object_image,
     set_primary_image,
     update_image_caption,
@@ -132,6 +134,17 @@ FLASH_MESSAGES: dict[str, str] = {
     "list_deleted": "List deleted.",
     "list_item_removed": "Removed object from list.",
 }
+
+
+def _safe_local_path(raw: str | None, fallback: str = "/") -> str:
+    """Allow only safe relative same-origin redirect paths (reject protocol-relative '//host' and backslashes)."""
+    s = (raw or "").strip()
+    if not s or not s.startswith("/") or s.startswith("//") or "\\" in s or "\x00" in s:
+        return fallback
+    parsed = urlparse(s)
+    if parsed.scheme or parsed.netloc:
+        return fallback
+    return s
 
 
 def _parse_optional_int(raw: str | None) -> int | None:
@@ -547,7 +560,7 @@ def create_new_view(
     f_maker: str = Form(""),
     f_location_id: str = Form(""),
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_editor),
 ):
     clean_name = name.strip()
     if not clean_name:
@@ -610,7 +623,7 @@ def edit_general_list_route(
     name: str = Form(...),
     description: str = Form(""),
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_editor),
 ):
     try:
         update_general_list(db, list_id=list_id, name=name, description=description, user=current_user)
@@ -623,7 +636,7 @@ def edit_general_list_route(
 def delete_general_list_route(
     list_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_editor),
 ):
     try:
         delete_general_list(db, list_id=list_id, user=current_user)
@@ -637,7 +650,7 @@ def remove_object_from_list_route(
     list_id: int,
     object_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_editor),
 ):
     remove_object_from_general_list(db, list_id=list_id, object_id=object_id, user=current_user)
     return RedirectResponse(url=f"/?view=list:{list_id}&msg=list_item_removed", status_code=303)
@@ -647,7 +660,7 @@ def remove_object_from_list_route(
 async def add_objects_to_list_route(
     request: Request,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_editor),
 ):
     form = await request.form()
     raw_ids = form.getlist("object_ids")
@@ -661,9 +674,7 @@ async def add_objects_to_list_route(
     target_ref = str(form.get("target_ref") or "").strip()
     list_id = _parse_optional_int(str(form.get("list_id") or ""))
     new_list_name = str(form.get("new_list_name") or "").strip()
-    return_to = str(form.get("return_to") or "/").strip()
-    if not return_to.startswith("/"):
-        return_to = "/"
+    return_to = _safe_local_path(str(form.get("return_to") or "/"), "/")
 
     # Dispatch through unified MODULE_REGISTRY when targeting an enabled module (e.g. exhibitions:1 or loans:2)
     if not new_list_name and ":" in target_ref:
@@ -704,7 +715,7 @@ async def add_objects_to_list_route(
 def new_object_page(
     request: Request,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_editor),
 ):
     if not is_setup_completed(db):
         return RedirectResponse(url="/setup", status_code=303)
@@ -738,7 +749,7 @@ def new_object_page(
 async def create_object_route(
     request: Request,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_editor),
 ):
     form = await request.form()
     custom_defs = list_custom_field_definitions(db)
@@ -806,10 +817,10 @@ async def create_object_route(
     uploaded_count = 0
     image_errors: list[str] = []
     for upload in raw_uploads:
-        img_bytes = await upload.read()
-        if not img_bytes:
-            continue
         try:
+            img_bytes = await read_upload_bounded(upload, MAX_IMAGE_BYTES, label="Image")
+            if not img_bytes:
+                continue
             add_object_image(
                 db,
                 request.app.state.config,
@@ -1167,19 +1178,18 @@ def delete_object_route(
     obj = db.get(CollectionObject, object_id)
     if obj is None:
         raise HTTPException(status_code=404, detail="Object not found.")
+    safe_ret = _safe_local_path(return_to, f"/objects/{object_id}")
     if (confirm_accession or "").strip() != obj.accession_number:
         qs = urlencode({"err": f"Type '{obj.accession_number}' exactly to confirm permanent deletion."})
-        dest = return_to if return_to.startswith("/") else f"/objects/{object_id}"
-        return RedirectResponse(url=f"{dest}?{qs}", status_code=303)
+        return RedirectResponse(url=f"{safe_ret}?{qs}", status_code=303)
     try:
         delete_object(db, request.app.state.config, object_id=object_id, user=current_user)
     except LookupError as exc:
         raise HTTPException(status_code=404, detail="Object not found.") from exc
     except ValueError as exc:
         qs = urlencode({"err": str(exc)})
-        dest = return_to if return_to.startswith("/") else f"/objects/{object_id}"
-        return RedirectResponse(url=f"{dest}?{qs}", status_code=303)
-    dest = return_to if return_to.startswith("/settings/") else "/"
+        return RedirectResponse(url=f"{safe_ret}?{qs}", status_code=303)
+    dest = safe_ret if safe_ret.startswith("/settings/") else "/"
     return RedirectResponse(url=f"{dest}?msg=deleted", status_code=303)
 
 
@@ -1324,7 +1334,7 @@ async def upload_object_image_route(
     caption: str = Form(""),
     make_primary: bool = Form(False),
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_editor),
 ):
     obj = _load_object_or_404(db, object_id)
     valid_uploads = [u for u in file if u and (u.filename or "").strip()]
@@ -1336,8 +1346,8 @@ async def upload_object_image_route(
     uploaded_records: list[ObjectImage] = []
     errors: list[str] = []
     for upload in valid_uploads:
-        data_bytes = await upload.read()
         try:
+            data_bytes = await read_upload_bounded(upload, MAX_IMAGE_BYTES, label="Image")
             record = add_object_image(
                 db,
                 request.app.state.config,
@@ -1369,7 +1379,7 @@ def set_primary_image_route(
     object_id: int,
     image_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_editor),
 ):
     obj = _load_object_or_404(db, object_id)
     try:
@@ -1404,7 +1414,7 @@ def reorder_image_route(
     image_id: int,
     direction: str = Form(...),
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_editor),
 ):
     obj = _load_object_or_404(db, object_id)
     try:
@@ -1421,7 +1431,7 @@ def update_image_caption_route(
     image_id: int,
     caption: str = Form(""),
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_editor),
 ):
     obj = _load_object_or_404(db, object_id)
     try:
@@ -1438,7 +1448,7 @@ def delete_image_route(
     object_id: int,
     image_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_editor),
 ):
     obj = _load_object_or_404(db, object_id)
     try:
@@ -1458,7 +1468,7 @@ async def upload_object_document_route(
     doc_type: str = Form("Condition report"),
     condition_report_id: str = Form(""),
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_editor),
 ):
     obj = _load_object_or_404(db, object_id)
     parsed_cr_id = int(condition_report_id.strip()) if condition_report_id.strip().isdigit() else None
@@ -1485,7 +1495,7 @@ def delete_document_route(
     object_id: int,
     doc_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_editor),
 ):
     obj = _load_object_or_404(db, object_id)
     try:

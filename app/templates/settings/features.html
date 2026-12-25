@@ -33,7 +33,25 @@
         <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px;">
           {% for preset in module_presets %}
           {% set is_current = (active_preset == preset.key) %}
-          <form method="post" action="/settings/features/preset/{{ preset.key }}" style="margin:0;">
+          {% set warned_ns = namespace(mods=[]) %}
+          {% for frow in feature_rows %}
+            {% if frow.enabled and frow.summary.active_warnings > 0 and frow.key not in preset.enabled_modules %}
+              {% set warned_ns.mods = warned_ns.mods + [frow.definition.label ~ ' (' ~ frow.summary.active_warnings ~ ' active)'] %}
+            {% endif %}
+          {% endfor %}
+          <form
+            method="post"
+            action="/settings/features/preset/{{ preset.key }}"
+            style="margin:0;"
+            {% if warned_ns.mods %}
+            data-warn="{{ warned_ns.mods|join(', ') }}"
+            data-preset="{{ preset.label }}"
+            onsubmit="if (!confirm('Preset \'' + this.dataset.preset + '\' will hide ' + this.dataset.warn + '. Your records are kept safely. Apply this preset anyway?')) return false; this.querySelector('input[name=acknowledge_warnings]').value = 'true'; return true;"
+            {% endif %}
+          >
+            {% if warned_ns.mods %}
+            <input type="hidden" name="acknowledge_warnings" value="false">
+            {% endif %}
             <button
               type="submit"
               class="checkbox-card"

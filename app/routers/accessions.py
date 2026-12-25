@@ -237,6 +237,13 @@ def create_accession_route(
     return RedirectResponse(url=f"/accessions?id={acc.id}&msg=Accession+lot+created.", status_code=303)
 
 
+def _require_accessions_enabled(db: Session) -> None:
+    if not is_module_enabled(db, "accessions"):
+        raise HTTPException(
+            status_code=404, detail="Accession Lots module is currently disabled."
+        )
+
+
 @router.post("/accessions/{accession_id}/objects/add")
 async def add_objects_to_accession_route(
     accession_id: int,
@@ -244,6 +251,7 @@ async def add_objects_to_accession_route(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_editor),
 ):
+    _require_accessions_enabled(db)
     acc = db.get(Accession, accession_id)
     if acc is None:
         raise HTTPException(status_code=404, detail="Accession lot not found.")
@@ -300,6 +308,7 @@ def create_object_in_accession_route(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_editor),
 ):
+    _require_accessions_enabled(db)
     acc = db.get(Accession, accession_id)
     if acc is None:
         raise HTTPException(status_code=404, detail="Accession lot not found.")
@@ -338,6 +347,7 @@ def add_object_to_accession_route(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_editor),
 ):
+    _require_accessions_enabled(db)
     acc = db.get(Accession, accession_id)
     obj = db.get(CollectionObject, object_id)
     if acc is None or obj is None:
@@ -362,6 +372,7 @@ def remove_object_from_accession_route(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_editor),
 ):
+    _require_accessions_enabled(db)
     obj = db.get(CollectionObject, object_id)
     if obj is not None and obj.accession_id == accession_id:
         obj.accession_id = None
@@ -375,6 +386,7 @@ def delete_accession_route(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_editor),
 ):
+    _require_accessions_enabled(db)
     acc = db.get(Accession, accession_id)
     if acc is not None:
         num = acc.accession_number

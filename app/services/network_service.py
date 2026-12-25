@@ -208,16 +208,56 @@ def parse_allowed_hosts(raw: str | None) -> list[str]:
     return items
 
 
-def extract_request_hostname(host_header: str | None) -> str:
-    """Extract lowercase hostname/IP without port from an HTTP Host header."""
+def _extract_host_and_port(host_header: str | None) -> tuple[str, int | None]:
+    """Extract (lowercase_hostname, port_or_None) from an HTTP Host header."""
     raw = (host_header or "").strip()
     if not raw:
-        return ""
+        return "", None
     if raw.startswith("["):
         end = raw.find("]")
-        if end != -1:
-            return raw[1:end].lower()
-    return raw.split(":")[0].lower()
+        if end == -1:
+            return raw.lower(), None
+        host = raw[1:end].lower()
+        rest = raw[end + 1 :]
+        if rest.startswith(":") and rest[1:].isdigit():
+            return host, int(rest[1:])
+        return host, None
+    if ":" in raw:
+        host_part, port_part = raw.rsplit(":", 1)
+        if port_part.isdigit():
+            return host_part.lower(), int(port_part)
+    return raw.lower(), None
+
+
+def parse_allowed_origin_ports(raw: str | None) -> set[tuple[str, int | None]]:
+    """Parse explicit (hostname, port) entries from allowed_hosts for proxy/non-default port setups."""
+    if not raw:
+        return set()
+    entries: set[tuple[str, int | None]] = set()
+    for part in re.split(r"[,\n;]+", raw):
+        token = part.strip().lower()
+        if not token:
+            continue
+        if "://" in token:
+            parsed = urlparse(token)
+            host = (parsed.hostname or "").lower()
+            try:
+                port = parsed.port
+            except ValueError:
+                port = None
+            if host:
+                entries.add((host, port))
+        else:
+            host, port = _extract_host_and_port(token)
+            if host and port is not None:
+                entries.add((host, port))
+    return entries
+
+
+def extract_request_hostname(host_header: str | None) -> str:
+    """Extract lowercase hostname/IP without port from an HTTP Host header."""
+    host, _ = _extract_host_and_port(host_header)
+    return host
 
 
 def is_request_host_and_origin_allowed(
@@ -226,21 +266,53 @@ def is_request_host_and_origin_allowed(
     host_header: str | None,
     origin_header: str | None,
     allowed_hosts_raw: str | None,
+    referer_header: str | None = None,
+    request_scheme: str = "http",
+    enforce_host_allowlist: bool = True,
 ) -> tuple[bool, str]:
-    """Validate incoming Host and Origin headers against configured allowed_hosts."""
+    """Validate incoming Host, Origin, and Referer headers against configured allowed_hosts and request port."""
     configured = set(parse_allowed_hosts(allowed_hosts_raw))
-    req_host = extract_request_hostname(host_header)
+    explicit_host_ports = parse_allowed_origin_ports(allowed_hosts_raw)
+    req_host, req_port = _extract_host_and_port(host_header)
 
-    if configured and req_host and req_host not in ALWAYS_ALLOWED_HOSTS and req_host not in configured:
+    if enforce_host_allowlist and configured and req_host and req_host not in ALWAYS_ALLOWED_HOSTS and req_host not in configured:
         return False, f"Host '{req_host}' is not in the configured allowed hosts list."
 
-    if origin_header and method.upper() in {"POST", "PUT", "PATCH", "DELETE"}:
-        parsed_origin = urlparse(origin_header)
-        origin_host = (parsed_origin.hostname or "").lower()
-        if origin_host:
-            permitted_origins = {req_host} | ALWAYS_ALLOWED_HOSTS | configured
-            if origin_host not in permitted_origins:
-                return False, f"Origin '{origin_host}' is not permitted."
+    if method.upper() in {"POST", "PUT", "PATCH", "DELETE"}:
+        source_header = (origin_header or "").strip()
+        header_label = "Origin"
+        if not source_header and referer_header and referer_header.strip():
+            source_header = referer_header.strip()
+            header_label = "Referer"
+
+        if source_header:
+            if source_header.lower() == "null":
+                return False, "Origin 'null' is not permitted."
+            parsed = urlparse(source_header)
+            src_scheme = (parsed.scheme or "").lower()
+            src_host = (parsed.hostname or "").lower()
+            try:
+                src_port = parsed.port
+            except ValueError:
+                return False, f"Malformed {header_label} header."
+            if src_scheme not in ("http", "https") or not src_host:
+                return False, f"Malformed {header_label} header."
+            if (request_scheme or "").lower() == "https" and src_scheme != "https":
+                return False, f"{header_label} scheme '{src_scheme}' is not permitted over HTTPS."
+
+            permitted_hosts = ({req_host} if req_host else set()) | ALWAYS_ALLOWED_HOSTS | configured
+            if src_host not in permitted_hosts:
+                return False, f"{header_label} '{src_host}' is not permitted."
+
+            norm_src_port = (
+                None
+                if (src_port in (None, 80) and src_scheme == "http")
+                or (src_port in (None, 443) and src_scheme == "https")
+                else src_port
+            )
+            norm_req_port = None if req_port in (None, 80, 443) else req_port
+            if norm_src_port != norm_req_port and (src_host, src_port) not in explicit_host_ports:
+                return False, f"{header_label} port '{src_port or 'default'}' does not match host port."
 
     return True, ""
 

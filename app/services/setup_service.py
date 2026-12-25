@@ -79,18 +79,31 @@ def complete_initial_setup(
     backup_dir: str | None = None,
 ) -> User:
     """Create the initial admin account, feature flags, and baseline settings."""
+    clean_username = admin_username.strip()
+    if not clean_username:
+        raise ValueError("Administrator username is required.")
+    if db.execute(select(User.id).where(func.lower(User.username) == clean_username.lower())).scalar_one_or_none() is not None:
+        raise ValueError("Administrator username already exists.")
+
+    resolved_backup_dir = str(Path(backup_dir).expanduser().resolve()) if backup_dir else str(config.backups_dir)
+    try:
+        backup_path = Path(resolved_backup_dir)
+        backup_path.mkdir(parents=True, exist_ok=True)
+        probe = backup_path / ".collections_write_probe"
+        probe.write_text("ok", encoding="utf-8")
+        probe.unlink(missing_ok=True)
+    except OSError as exc:
+        raise ValueError(f"Backup folder '{resolved_backup_dir}' is not writable: {exc}") from exc
+
     admin = User(
-        username=admin_username.strip(),
-        display_name=admin_display_name.strip() or admin_username.strip(),
+        username=clean_username,
+        display_name=admin_display_name.strip() or clean_username,
         password_hash=hash_password(admin_password),
         role="admin",
         is_active=True,
     )
     db.add(admin)
     db.flush()
-
-    resolved_backup_dir = str(Path(backup_dir).resolve()) if backup_dir else str(config.backups_dir)
-    Path(resolved_backup_dir).mkdir(parents=True, exist_ok=True)
 
     defaults = {
         "institution_name": institution_name.strip() or "My Institution",

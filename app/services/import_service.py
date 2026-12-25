@@ -573,6 +573,12 @@ def validate_and_dry_run(
     prepared_rows: list[dict[str, Any]] = []
     new_locations_set: dict[str, str] = {}
 
+    from app.services.vocabulary_service import (
+        CONTROLLED_FIELD_MAP,
+        CUSTOM_FIELD_PREFIX,
+        validate_and_normalize_strict_vocabulary_value,
+    )
+
     to_create = 0
     to_update = 0
     to_skip = 0
@@ -602,6 +608,25 @@ def validate_and_dry_run(
             if target.startswith("core:"):
                 if target in ("core:medium", "core:keywords") and raw_val:
                     raw_val = _normalize_multivalue(raw_val, mv_delim)
+                core_key = target[5:]
+                if raw_val and core_key in CONTROLLED_FIELD_MAP:
+                    try:
+                        norm_val = validate_and_normalize_strict_vocabulary_value(
+                            db, target_field=core_key, raw_value=raw_val
+                        )
+                        if norm_val is not None:
+                            raw_val = norm_val
+                    except ValueError as exc:
+                        issues.append(
+                            ValidationIssue(
+                                row_number=row_num,
+                                accession_number=acc_for_report,
+                                column=col_header,
+                                severity="error",
+                                message=str(exc),
+                            )
+                        )
+                        row_has_error = True
                 max_len = core_max_lens.get(target)
                 if max_len is not None and len(raw_val) > max_len:
                     issues.append(
@@ -614,7 +639,7 @@ def validate_and_dry_run(
                         )
                     )
                     row_has_error = True
-                row_core[target[5:]] = raw_val
+                row_core[core_key] = raw_val
 
             elif target.startswith("cf:"):
                 if not raw_val:
@@ -640,7 +665,24 @@ def validate_and_dry_run(
                         )
                         row_has_error = True
                     else:
-                        row_cf[fid] = (raw_val, None, None, None)
+                        try:
+                            norm_cf = validate_and_normalize_strict_vocabulary_value(
+                                db,
+                                target_field=f"{CUSTOM_FIELD_PREFIX}{fid}",
+                                raw_value=raw_val,
+                            )
+                            row_cf[fid] = (norm_cf or raw_val, None, None, None)
+                        except ValueError as exc:
+                            issues.append(
+                                ValidationIssue(
+                                    row_number=row_num,
+                                    accession_number=acc_for_report,
+                                    column=col_header,
+                                    severity="error",
+                                    message=str(exc),
+                                )
+                            )
+                            row_has_error = True
                 elif defn.field_type == "number":
                     try:
                         dec = Decimal(raw_val.replace(",", ""))
@@ -1006,6 +1048,8 @@ def _attach_import_image_in_tx(
             tbuf = io.BytesIO()
             thumb.save(tbuf, format="PNG")
             thumb_bytes = tbuf.getvalue()
+    except Image.DecompressionBombError as exc:
+        raise ValueError(f"'{img_path.name}' dimensions exceed the maximum safe pixel limit.") from exc
     except (UnidentifiedImageError, OSError) as exc:
         raise ValueError(f"'{img_path.name}' is not a valid image.") from exc
 

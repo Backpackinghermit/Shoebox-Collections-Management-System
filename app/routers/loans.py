@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.models import Loan, User
 from app.modules import get_enabled_modules, is_module_enabled
-from app.security import get_db, require_user
+from app.security import get_db, require_editor, require_user
 from app.services.loan_service import (
     LoanLockError,
     add_loan_document_from_upload,
@@ -138,7 +138,7 @@ def create_loan_route(
     search_q: str = Form(""),
     search_scope: str = Form("all"),
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_editor),
 ):
     if not is_module_enabled(db, "loans"):
         return RedirectResponse(url="/", status_code=303)
@@ -266,7 +266,7 @@ def update_loan_route(
     next_step: str = Form(""),
     notes: str = Form(""),
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_editor),
 ):
     if not is_module_enabled(db, "loans"):
         return RedirectResponse(url="/", status_code=303)
@@ -334,7 +334,7 @@ def delete_loan_route(
     request: Request,
     loan_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_editor),
 ):
     if not is_module_enabled(db, "loans"):
         return RedirectResponse(url="/", status_code=303)
@@ -350,7 +350,7 @@ async def add_objects_to_loan_route(
     request: Request,
     loan_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_editor),
 ):
     if not is_module_enabled(db, "loans"):
         return RedirectResponse(url="/", status_code=303)
@@ -376,7 +376,7 @@ def update_loan_object_notes_route(
     loan_object_id: int,
     notes: str = Form(""),
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_editor),
 ):
     if not is_module_enabled(db, "loans"):
         return RedirectResponse(url="/", status_code=303)
@@ -398,7 +398,7 @@ def remove_loan_object_route(
     loan_id: int,
     loan_object_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_editor),
 ):
     if not is_module_enabled(db, "loans"):
         return RedirectResponse(url="/", status_code=303)
@@ -413,7 +413,7 @@ async def upload_loan_document_route(
     file: UploadFile = File(...),
     title: str = Form(""),
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_editor),
 ):
     if not is_module_enabled(db, "loans"):
         return RedirectResponse(url="/", status_code=303)
@@ -441,7 +441,7 @@ def delete_loan_document_route(
     loan_id: int,
     doc_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_editor),
 ):
     if not is_module_enabled(db, "loans"):
         return RedirectResponse(url="/", status_code=303)

@@ -17,6 +17,7 @@ from app.models import (
     FeatureFlag,
     User,
     UserSession,
+    Vocabulary,
     utcnow,
 )
 from app.modules import MODULE_PRESETS, MODULE_REGISTRY
@@ -334,8 +335,7 @@ def reset_user_password(
 
     target.password_hash = hash_password(new_password)
     target.updated_at = utcnow()
-    if target.id != actor.id:
-        db.execute(delete(UserSession).where(UserSession.user_id == target.id))
+    db.execute(delete(UserSession).where(UserSession.user_id == target.id))
 
     log_audit_event(
         db,
@@ -477,6 +477,15 @@ def delete_custom_field_definition(
             select(func.count(CustomFieldValue.id)).where(CustomFieldValue.field_id == defn.id)
         ).scalar_one()
     )
+    linked_vocabs = list(
+        db.execute(
+            select(Vocabulary).where(Vocabulary.target_field == f"custom:{defn.id}")
+        )
+        .scalars()
+        .all()
+    )
+    for vocab in linked_vocabs:
+        vocab.target_field = None
     label_snap = defn.label
     db.delete(defn)
     log_audit_event(
@@ -571,6 +580,7 @@ def apply_feature_preset(
     db: Session,
     *,
     preset_key: str,
+    acknowledge_warnings: bool = False,
     actor: User,
 ) -> str:
     """Apply a named starter preset by updating all optional module visibility flags."""
@@ -579,6 +589,21 @@ def apply_feature_preset(
         raise LookupError(f"Unknown feature preset '{preset_key}'.")
 
     target_on = set(preset.enabled_modules)
+    enabled_map = MODULE_REGISTRY.enabled_map(db)
+    if not acknowledge_warnings:
+        for mod_key, mod in MODULE_REGISTRY.modules.items():
+            if enabled_map.get(mod_key, False) and mod_key not in target_on:
+                summary = mod.get_data_summary(db)
+                if summary.get("active_warnings", 0) > 0:
+                    warn_cnt = summary["active_warnings"]
+                    overdue_cnt = summary.get("overdue_count", 0)
+                    detail = f" (including {overdue_cnt} overdue)" if overdue_cnt else ""
+                    raise ValueError(
+                        f"Preset '{preset.label}' would hide {mod.definition.label}, "
+                        f"which has {warn_cnt} active loan(s){detail}. "
+                        "Confirm the warning to apply this preset anyway."
+                    )
+
     now = utcnow()
     for mod_key in MODULE_REGISTRY.modules.keys():
         flag = db.get(FeatureFlag, mod_key)
