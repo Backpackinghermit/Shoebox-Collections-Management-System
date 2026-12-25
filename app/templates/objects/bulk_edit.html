@@ -228,7 +228,7 @@
 </main>
 
 <script>
-  const _BULK_FIELD_META = {{ field_meta_json|safe }};
+  const _BULK_FIELD_META = {{ field_meta|tojson }};
 
   function renderBulkValueInput(preserveInitial) {
     const fieldSel = document.getElementById("bulk_field");

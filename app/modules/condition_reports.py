@@ -41,9 +41,9 @@ class ConditionReportsModule:
             select(ConditionReport.id).where(
                 ConditionReport.object_id == CollectionObject.id,
                 or_(
-                    ConditionReport.summary_notes.ilike(like_pattern),
-                    ConditionReport.recommended_actions.ilike(like_pattern),
-                    ConditionReport.examiner.ilike(like_pattern),
+                    ConditionReport.summary_notes.ilike(like_pattern, escape="\\"),
+                    ConditionReport.recommended_actions.ilike(like_pattern, escape="\\"),
+                    ConditionReport.examiner.ilike(like_pattern, escape="\\"),
                 ),
             )
         )

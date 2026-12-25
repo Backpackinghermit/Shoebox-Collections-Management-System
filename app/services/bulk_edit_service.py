@@ -21,9 +21,11 @@ from app.models import (
 )
 from app.services.audit_service import log_audit_event
 from app.services.object_service import (
+    _enforce_deaccession_transition,
     format_custom_field_value,
     list_custom_field_definitions,
     parse_custom_field_input,
+    parse_date_years,
 )
 
 
@@ -138,6 +140,7 @@ def preview_bulk_edit(
     location_id: int | None = None,
     move_reason: str = "",
     sample_limit: int = 12,
+    user: User | None = None,
 ) -> dict[str, Any]:
     """Compute a dry-run preview of a bulk edit action and snapshot each object's version."""
     objs = _load_objects_for_bulk(db, object_ids)
@@ -187,6 +190,25 @@ def preview_bulk_edit(
                 find_text=find_text,
                 replace_text=replace_text,
             )
+            if field == "status":
+                new_clean = str(new_raw or "").strip()
+                old_clean = str(old_raw or "").strip()
+                if new_clean.lower() == "deaccessioned" and old_clean.lower() != "deaccessioned":
+                    raise ValueError(
+                        "Deaccessioning requires administrator confirmation via the Deaccession dialog "
+                        "and cannot be applied via bulk edit."
+                    )
+                if (
+                    old_clean.lower() == "deaccessioned"
+                    and new_clean.lower() != "deaccessioned"
+                    and user is not None
+                    and user.role != "admin"
+                ):
+                    raise ValueError(
+                        "Only administrators can restore a deaccessioned object to active status."
+                    )
+            elif field == "date_display":
+                parse_date_years(new_raw)
             after_str = str(new_raw) if new_raw not in (None, "") else "—"
             changed = (old_raw or "") != (new_raw or "")
 
@@ -309,11 +331,30 @@ def apply_bulk_edit(
                 unchanged_count += 1
                 continue
 
+            if field == "status":
+                new_raw = _enforce_deaccession_transition(
+                    old_status=old_raw, new_status=str(new_raw or ""), user=user
+                )
+
+            change_log_entry: dict[str, Any] = {
+                field: {"old": old_raw, "new": new_raw},
+                "_meta": {"new_version": obj.version + 1, "field": field},
+            }
+
             if field.startswith("cf:"):
                 fid = int(field.split(":", 1)[1])
                 defn = custom_defs_by_id[fid]
                 _set_custom_field_value(db, obj=obj, defn=defn, raw_value=str(new_raw or ""))
                 field_label = defn.label
+            elif field == "date_display":
+                old_start, old_end = obj.date_start, obj.date_end
+                new_start, new_end = parse_date_years(new_raw)
+                obj.date_display = new_raw
+                obj.date_start = new_start
+                obj.date_end = new_end
+                change_log_entry["date_start"] = {"old": old_start, "new": new_start}
+                change_log_entry["date_end"] = {"old": old_end, "new": new_end}
+                field_label = _CORE_FIELD_MAP[field][0]
             else:
                 setattr(obj, field, new_raw)
                 field_label = _CORE_FIELD_MAP[field][0]
@@ -328,10 +369,7 @@ def apply_bulk_edit(
                 entity_id=obj.id,
                 action="bulk_update",
                 summary=f"Bulk updated {field_label} on {obj.accession_number}",
-                changes={
-                    field: {"old": old_raw, "new": new_raw},
-                    "_meta": {"new_version": obj.version, "field": field},
-                },
+                changes=change_log_entry,
                 batch_id=batch_id,
             )
             updated_count += 1
@@ -413,6 +451,20 @@ def undo_bulk_edit(db: Session, *, batch_id: str, user: User) -> dict[str, Any]:
             defn = custom_defs_by_id.get(fid)
             if defn is not None:
                 _set_custom_field_value(db, obj=obj, defn=defn, raw_value=str(old_val or ""))
+        elif field == "date_display":
+            obj.date_display = old_val
+            if "date_start" in changes or "date_end" in changes:
+                obj.date_start = (changes.get("date_start") or {}).get("old")
+                obj.date_end = (changes.get("date_end") or {}).get("old")
+            else:
+                obj.date_start, obj.date_end = parse_date_years(old_val)
+        elif field == "status":
+            if (
+                str(old_val or "").strip().lower() == "deaccessioned"
+                or str(obj.status or "").strip().lower() == "deaccessioned"
+            ) and user.role != "admin":
+                raise ValueError("Only administrators can modify deaccessioned status.")
+            obj.status = old_val
         else:
             setattr(obj, field, old_val)
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import logging
 import os
 import shutil
 import sqlite3
@@ -24,6 +25,8 @@ from app.config import AppConfig
 from app.models import User, utcnow
 from app.services.audit_service import log_audit_event
 from app.services.setup_service import get_setting, is_setup_completed, set_setting
+
+logger = logging.getLogger(__name__)
 
 BACKUP_FORMAT_NAME = "collections-database-backup"
 BACKUP_FORMAT_VERSION = 1
@@ -243,6 +246,36 @@ def _build_backup_zip_file(
     return manifest
 
 
+def record_scheduled_backup_error(
+    session_factory: sessionmaker[Session],
+    error: Exception,
+    *,
+    now: datetime | None = None,
+) -> None:
+    """Persist the most recent scheduled backup failure so admins see a warning banner."""
+    msg = f"{type(error).__name__}: {error}"[:500]
+    ts_label = format_backup_timestamp_label(now or utcnow())
+    with session_factory() as db:
+        set_setting(db, "last_backup_error", msg)
+        set_setting(db, "last_backup_error_at", ts_label)
+        db.commit()
+
+
+def clear_backup_error(db: Session) -> None:
+    """Clear any stored scheduled backup warning banner state."""
+    set_setting(db, "last_backup_error", "")
+    set_setting(db, "last_backup_error_at", "")
+
+
+def get_backup_error_state(db: Session) -> dict[str, str] | None:
+    """Return {'message': ..., 'at': ...} if the last scheduled backup failed, else None."""
+    msg = get_setting(db, "last_backup_error", "").strip()
+    if not msg:
+        return None
+    at = get_setting(db, "last_backup_error_at", "").strip()
+    return {"message": msg, "at": at}
+
+
 def _record_backup_metadata(
     db: Session,
     *,
@@ -261,6 +294,7 @@ def _record_backup_metadata(
     set_setting(db, "last_backup_iso", iso_str, user_id=uid)
     if update_auto_timestamp:
         set_setting(db, "last_auto_backup_iso", iso_str, user_id=uid)
+    clear_backup_error(db)
 
     log_audit_event(
         db,
@@ -572,8 +606,12 @@ class BackupScheduler:
         while not self._stop_event.is_set():
             try:
                 run_scheduled_backup_if_due(self._session_factory, self._config)
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.exception("Scheduled backup failed")
+                try:
+                    record_scheduled_backup_error(self._session_factory, exc)
+                except Exception:
+                    logger.exception("Failed to persist scheduled backup error")
             if self._stop_event.wait(self._interval):
                 break
 
@@ -763,9 +801,20 @@ def restore_from_backup_archive(
             # 2. Close all pooled SQLAlchemy connections before overwriting SQLite pages
             engine.dispose()
 
-            # 3. Prepare media rollback directory and swap media files first
+            # 3. Prepare media & DB rollback snapshots inside staging_dir before modifying live data
             rollback_media = staging_dir / "rollback_media"
             rollback_media.mkdir(parents=True, exist_ok=True)
+            rollback_db = staging_dir / "rollback_collections.db"
+            had_live_db = config.db_path.is_file()
+            if had_live_db:
+                live_src = sqlite3.connect(str(config.db_path), timeout=30.0)
+                rb_dst = sqlite3.connect(str(rollback_db))
+                try:
+                    live_src.backup(rb_dst)
+                finally:
+                    rb_dst.close()
+                    live_src.close()
+
             staged_media = staging_dir / "media"
             config.media_dir.mkdir(parents=True, exist_ok=True)
 
@@ -792,7 +841,21 @@ def restore_from_backup_archive(
                 run_migrations_fn(config)
                 engine.dispose()
             except Exception:
-                # Roll back media directory if DB restore failed
+                # Roll back both media directory and live SQLite DB if restore or migration failed
+                engine.dispose()
+                if rollback_db.is_file():
+                    try:
+                        rb_src = sqlite3.connect(str(rollback_db))
+                        rb_live = sqlite3.connect(str(config.db_path), timeout=30.0)
+                        try:
+                            rb_src.backup(rb_live)
+                            rb_live.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+                        finally:
+                            rb_live.close()
+                            rb_src.close()
+                    except sqlite3.Error:
+                        logger.exception("Failed to roll back SQLite database after restore failure")
+                engine.dispose()
                 for child in list(config.media_dir.iterdir()):
                     shutil.rmtree(child, ignore_errors=True) if child.is_dir() else child.unlink(missing_ok=True)
                 for child in list(rollback_media.iterdir()):

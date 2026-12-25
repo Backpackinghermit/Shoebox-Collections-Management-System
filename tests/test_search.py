@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from sqlalchemy import select
 
-from app.models import CollectionObject, CustomFieldDefinition, Vocabulary, VocabularyTerm
+from app.models import CustomFieldDefinition, Vocabulary, VocabularyTerm
 
 
 def _setup_catalog(client, app_instance, *, enable_vocab: bool = True):
@@ -70,15 +70,25 @@ def _setup_catalog(client, app_instance, *, enable_vocab: bool = True):
             "current_location_id": str(vault_id),
         },
     )
-    client.post(
+    r_chair = client.post(
         "/objects/new",
         data={
             "accession_number": "1960.4",
             "title": "Retired Chair",
             "object_type": "Chair",
             "date_display": "1960",
-            "status": "Deaccessioned",
+            "status": "In storage",
         },
+        follow_redirects=False,
+    )
+    chair_id = int(r_chair.headers["location"].split("/objects/")[1].split("?")[0])
+    assert (
+        client.post(
+            f"/objects/{chair_id}/deaccession",
+            data={"confirmation_text": "DEACCESSION", "reason": "Test deaccession"},
+            follow_redirects=False,
+        ).status_code
+        == 303
     )
 
 

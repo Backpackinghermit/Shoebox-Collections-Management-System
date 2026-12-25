@@ -88,9 +88,9 @@ class AccessionsModule:
             select(Accession.id).where(
                 Accession.id == CollectionObject.accession_id,
                 or_(
-                    Accession.accession_number.ilike(like_pattern),
-                    Accession.source_name.ilike(like_pattern),
-                    Accession.credit_line.ilike(like_pattern),
+                    Accession.accession_number.ilike(like_pattern, escape="\\"),
+                    Accession.source_name.ilike(like_pattern, escape="\\"),
+                    Accession.credit_line.ilike(like_pattern, escape="\\"),
                 ),
             )
         )

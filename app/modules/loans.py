@@ -103,8 +103,8 @@ class LoansModule:
             .join(Loan, Loan.id == LoanObject.loan_id)
             .where(
                 or_(
-                    func.lower(Loan.loan_number).like(like_pattern),
-                    func.lower(Loan.counterparty_name).like(like_pattern),
+                    func.lower(Loan.loan_number).like(like_pattern, escape="\\"),
+                    func.lower(Loan.counterparty_name).like(like_pattern, escape="\\"),
                 )
             )
         )

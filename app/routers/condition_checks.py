@@ -32,6 +32,43 @@ def _parse_date(raw: str | None) -> date | None:
         raise ValueError(f"Invalid date '{s}'. Use YYYY-MM-DD.") from exc
 
 
+def _is_latest_condition_report(db: Session, object_id: int, report: ConditionReport) -> bool:
+    newest_id = db.execute(
+        select(ConditionReport.id)
+        .where(ConditionReport.object_id == object_id)
+        .order_by(ConditionReport.checked_date.desc(), ConditionReport.id.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+    return newest_id is None or newest_id == report.id
+
+
+def _list_latest_scheduled_condition_checks(db: Session) -> list[ConditionReport]:
+    """Return active objects whose latest condition report (by checked_date, id) schedules a next check."""
+    reports = list(
+        db.execute(
+            select(ConditionReport)
+            .options(selectinload(ConditionReport.obj))
+            .order_by(ConditionReport.checked_date.asc(), ConditionReport.id.asc())
+        )
+        .scalars()
+        .all()
+    )
+    latest_by_obj: dict[int, ConditionReport] = {}
+    for rep in reports:
+        if rep.obj is None or rep.obj.status == "Deaccessioned":
+            continue
+        prev = latest_by_obj.get(rep.object_id)
+        if prev is None or rep.checked_date > prev.checked_date or (
+            rep.checked_date == prev.checked_date and rep.id > prev.id
+        ):
+            latest_by_obj[rep.object_id] = rep
+
+    return sorted(
+        (r for r in latest_by_obj.values() if r.next_check_date is not None),
+        key=lambda r: (r.next_check_date or date.max, r.object_id),
+    )
+
+
 @router.post("/objects/{object_id}/condition-reports/new")
 async def add_condition_report_route(
     request: Request,
@@ -76,11 +113,12 @@ async def add_condition_report_route(
     )
     db.add(rep)
     db.flush()
-    # Keep the object's current condition fields in sync with the latest report
-    obj.condition = rep.overall_condition
-    if rep.summary_notes:
-        obj.condition_notes = rep.summary_notes
-    obj.needs_conservation = (needs_conservation == "true")
+    # Keep the object's current condition fields in sync only when this is the latest report by date
+    if _is_latest_condition_report(db, obj.id, rep):
+        obj.condition = rep.overall_condition
+        if rep.summary_notes:
+            obj.condition_notes = rep.summary_notes
+        obj.needs_conservation = (needs_conservation == "true")
     obj.version += 1
     obj.updated_by = current_user.id
 
@@ -138,29 +176,7 @@ def upcoming_condition_checks_page(
 
     today = date.today()
     soon_cutoff = today + timedelta(days=30)
-    reports = list(
-        db.execute(
-            select(ConditionReport)
-            .options(selectinload(ConditionReport.obj))
-            .where(ConditionReport.next_check_date.is_not(None))
-            .order_by(ConditionReport.next_check_date.asc(), ConditionReport.id.desc())
-        )
-        .scalars()
-        .all()
-    )
-
-    # Keep only the latest scheduled check per object
-    latest_by_obj: dict[int, ConditionReport] = {}
-    for rep in reports:
-        if rep.obj is None or rep.obj.status == "Deaccessioned":
-            continue
-        prev = latest_by_obj.get(rep.object_id)
-        if prev is None or rep.checked_date > prev.checked_date or (
-            rep.checked_date == prev.checked_date and rep.id > prev.id
-        ):
-            latest_by_obj[rep.object_id] = rep
-
-    items = sorted(latest_by_obj.values(), key=lambda r: (r.next_check_date or date.max, r.object_id))
+    items = _list_latest_scheduled_condition_checks(db)
     overdue_count = sum(1 for r in items if r.next_check_date and r.next_check_date < today)
     due_soon_count = sum(
         1 for r in items if r.next_check_date and today <= r.next_check_date <= soon_cutoff
@@ -191,16 +207,7 @@ def export_condition_checks_ics(
     if not is_module_enabled(db, "condition_reports"):
         raise HTTPException(status_code=404, detail="Condition History module is currently disabled.")
 
-    reports = list(
-        db.execute(
-            select(ConditionReport)
-            .options(selectinload(ConditionReport.obj))
-            .where(ConditionReport.next_check_date.is_not(None))
-            .order_by(ConditionReport.next_check_date.asc())
-        )
-        .scalars()
-        .all()
-    )
+    reports = _list_latest_scheduled_condition_checks(db)
     lines = [
         "BEGIN:VCALENDAR",
         "VERSION:2.0",

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Form, Request
+from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -16,6 +16,7 @@ from app.security import (
     get_optional_user,
     hash_password,
     require_user,
+    revoke_all_user_sessions,
     verify_password,
 )
 from app.services.setup_service import get_setting, is_setup_completed
@@ -197,6 +198,26 @@ def change_password(
         return request.app.state.templates.TemplateResponse(request, "profile.html", ctx, status_code=400)
 
     current_user.password_hash = hash_password(new_password)
+    revoke_all_user_sessions(db, current_user.id)
     db.commit()
-    ctx["message"] = "Password updated."
-    return request.app.state.templates.TemplateResponse(request, "profile.html", ctx)
+
+    config = request.app.state.config
+    client_ip = request.client.host if request.client else "unknown"
+    new_token = create_user_session(
+        db,
+        current_user,
+        max_age_seconds=config.session_max_age_seconds,
+        ip_address=client_ip,
+        user_agent=request.headers.get("user-agent"),
+    )
+    ctx["message"] = "Password updated. All other sessions have been signed out."
+    response = request.app.state.templates.TemplateResponse(request, "profile.html", ctx)
+    response.set_cookie(
+        key=config.session_cookie_name,
+        value=new_token,
+        max_age=config.session_max_age_seconds,
+        httponly=True,
+        samesite="lax",
+        secure=request.url.scheme == "https",
+    )
+    return response

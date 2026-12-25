@@ -13,7 +13,6 @@ from app.modules import get_enabled_modules, is_module_enabled
 from app.security import get_db, require_admin, require_user
 from app.services.setup_service import get_setting, is_setup_completed
 from app.services.vocabulary_service import (
-    CONTROLLED_OBJECT_FIELDS,
     add_term,
     create_vocabulary,
     delete_term,

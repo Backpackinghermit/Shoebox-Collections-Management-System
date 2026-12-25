@@ -4,27 +4,34 @@ version = "0.1.0"
 description = "Standalone, local-first collections database for small cultural institutions."
 requires-python = ">=3.12"
 dependencies = [
-    "fastapi==0.115.6",
-    "uvicorn==0.34.0",
-    "sqlalchemy==2.0.36",
-    "alembic==1.14.0",
-    "jinja2==3.1.4",
-    "python-multipart==0.0.20",
+    "fastapi==0.168.4",
+    "uvicorn==0.58.0",
+    "sqlalchemy==2.1.10",
+    "alembic==1.20.1",
+    "jinja2==3.1.6",
+    "python-multipart==0.0.37",
     "argon2-cffi==23.1.0",
-    "pillow==11.0.0",
+    "pillow==13.0.0",
     "openpyxl==3.1.5",
     "qrcode==8.0",
-    "cryptography==44.0.0",
+    "cryptography==51.0.1",
     "itsdangerous==2.2.0",
     "charset-normalizer==3.4.0",
 ]
 
 [project.optional-dependencies]
 dev = [
-    "pytest==8.3.4",
+    "pytest==9.2.0",
     "httpx==0.28.1",
+    "ruff==0.17.8",
 ]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+
+[tool.ruff]
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E9", "F"]

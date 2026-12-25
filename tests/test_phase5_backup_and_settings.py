@@ -189,7 +189,6 @@ def test_backup_download_and_restore_roundtrip_with_hidden_modules_and_media(
     with app_instance.state.session_factory() as db:
         img = db.execute(select(ObjectImage).where(ObjectImage.object_id == oid)).scalar_one()
         orig_img_rel = img.file_path
-        orig_thumb_rel = img.thumb_path
 
     assert client.post(f"/objects/{oid}/images/1/delete").status_code == 303
     assert not (app_instance.state.config.media_dir / orig_img_rel).exists()

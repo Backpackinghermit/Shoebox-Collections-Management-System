@@ -7,14 +7,14 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Version number (e.g. 1.1.0)"
+        description: "Version number, e.g. 1.2.0 (required when Publish is checked)"
         required: false
-        default: "1.1.0"
+        default: ""
       publish_release:
         description: "Publish as a GitHub Release (updates /releases/latest)"
         type: boolean
         required: false
-        default: true
+        default: false
 
 permissions:
   contents: write
@@ -46,13 +46,34 @@ jobs:
         run: |
           if ("${{ github.ref_type }}" -eq "tag") {
             $v = "${{ github.ref_name }}".TrimStart("v")
-          } elseif ("${{ github.event.inputs.version }}") {
-            $v = "${{ github.event.inputs.version }}".Trim().TrimStart("v")
+            $artifact_ver = $v
           } else {
-            $v = "1.1.0"
+            $raw_v = "${{ github.event.inputs.version }}".Trim().TrimStart("v")
+            $publish = "${{ github.event.inputs.publish_release }}" -eq "true"
+            if ($publish) {
+              if (-not $raw_v) {
+                Write-Error "Version input is required when publish_release is true."
+                exit 1
+              }
+              $existing = git ls-remote --tags origin "refs/tags/v$raw_v"
+              if ($existing) {
+                Write-Error "Tag v$raw_v already exists on origin; refusing to overwrite an existing release."
+                exit 1
+              }
+              $v = $raw_v
+              $artifact_ver = $raw_v
+            } elseif ($raw_v) {
+              $v = $raw_v
+              $artifact_ver = $raw_v
+            } else {
+              $v = "0.0.0"
+              $short_sha = "${{ github.sha }}".Substring(0, 7)
+              $artifact_ver = "dev-$short_sha"
+            }
           }
           echo "version=$v" >> $env:GITHUB_OUTPUT
           echo "tag=v$v" >> $env:GITHUB_OUTPUT
+          echo "artifact_ver=$artifact_ver" >> $env:GITHUB_OUTPUT
 
       - name: Build Shoebox bundle with PyInstaller
         run: pyinstaller collections_db.spec --clean --noconfirm
@@ -73,7 +94,7 @@ jobs:
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: Shoebox-Windows-${{ steps.ver.outputs.version }}
+          name: Shoebox-Windows-${{ steps.ver.outputs.artifact_ver }}
           path: |
             dist/Shoebox-Setup.exe
             dist/Shoebox-Windows-Portable.zip

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import logging
 import mimetypes
 import os
 import re
@@ -18,6 +19,44 @@ from sqlalchemy.orm import Session
 from app.config import AppConfig
 from app.models import CollectionObject, ConditionReport, ObjectDocument, ObjectImage, User
 from app.services.audit_service import log_audit_event
+
+logger = logging.getLogger(__name__)
+
+ALLOWED_IMAGE_FORMATS: dict[str, tuple[str, str]] = {
+    "JPEG": (".jpg", "image/jpeg"),
+    "MPO": (".jpg", "image/jpeg"),
+    "PNG": (".png", "image/png"),
+    "WEBP": (".webp", "image/webp"),
+    "GIF": (".gif", "image/gif"),
+    "TIFF": (".tif", "image/tiff"),
+    "BMP": (".bmp", "image/bmp"),
+}
+SAFE_INLINE_IMAGE_EXTENSIONS: frozenset[str] = frozenset(
+    {".jpg", ".jpeg", ".png", ".webp", ".gif", ".tif", ".tiff", ".bmp"}
+)
+
+
+def resolve_detected_image_format(img_format: str | None) -> tuple[str, str]:
+    """Return canonical (extension, mime_type) for a Pillow-detected image format."""
+    key = (img_format or "").strip().upper()
+    resolved = ALLOWED_IMAGE_FORMATS.get(key)
+    if resolved is None:
+        raise ValueError(
+            "Unsupported image format. Allowed formats: JPEG, PNG, WebP, GIF, TIFF, BMP."
+        )
+    return resolved
+
+
+def audit_existing_image_files(config: AppConfig) -> list[Path]:
+    """Log warnings for any existing files in media/images/ that lack a safe image extension."""
+    flagged: list[Path] = []
+    if not config.images_dir.is_dir():
+        return flagged
+    for entry in sorted(config.images_dir.iterdir()):
+        if entry.is_file() and entry.suffix.lower() not in SAFE_INLINE_IMAGE_EXTENSIONS:
+            logger.warning("Non-image extension found in media/images: %s", entry.name)
+            flagged.append(entry)
+    return flagged
 
 
 def _resolve_max_doc_bytes() -> int:
@@ -117,9 +156,9 @@ def add_object_image(
         with Image.open(io.BytesIO(data_bytes)) as raw_img:
             raw_img.verify()
         with Image.open(io.BytesIO(data_bytes)) as opened:
+            ext, mime = resolve_detected_image_format(opened.format)
             transposed = ImageOps.exif_transpose(opened)
             width, height = transposed.size
-            img_format = (opened.format or "PNG").upper()
             preview_bytes = _render_preview_jpeg_bytes(transposed)
             thumb = transposed.copy()
             if thumb.mode not in ("RGB", "RGBA"):
@@ -128,11 +167,10 @@ def add_object_image(
             thumb_buf = io.BytesIO()
             thumb.save(thumb_buf, format="PNG")
             thumb_bytes = thumb_buf.getvalue()
-    except (UnidentifiedImageError, OSError, ValueError) as exc:
+    except (UnidentifiedImageError, OSError) as exc:
         raise ValueError("Uploaded file is not a valid image.") from exc
 
-    safe_orig = _sanitize_filename(filename, fallback="image.png")
-    ext = Path(safe_orig).suffix.lower() or f".{img_format.lower()}"
+    safe_orig = _sanitize_filename(filename, fallback=f"image{ext}")
     unique_id = uuid.uuid4().hex[:12]
 
     img_rel = f"images/{obj.id}_{unique_id}{ext}"
@@ -150,8 +188,6 @@ def add_object_image(
     preview_abs.write_bytes(preview_bytes)
 
     sha256 = hashlib.sha256(data_bytes).hexdigest()
-    guessed_mime, _ = mimetypes.guess_type(safe_orig)
-    mime = content_type if (content_type and content_type.startswith("image/")) else (guessed_mime or f"image/{img_format.lower()}")
 
     existing_images = list(
         db.execute(

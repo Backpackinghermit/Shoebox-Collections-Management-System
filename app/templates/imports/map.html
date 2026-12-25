@@ -94,10 +94,18 @@
               <div class="form-help">Splits cells such as <span class="mono">Cotton; indigo dye</span> cleanly.</div>
             </div>
             <div class="form-group">
-              <label for="img_folder">Local image folder path on server (optional)</label>
-              <input id="img_folder" type="text" name="image_folder" class="form-control mono" value="{{ meta.image_folder or '' }}" placeholder="e.g. /home/museum/photos">
-              <div class="form-help">Used when a column is mapped to <em>Image filename(s)</em>.</div>
+              <label for="date_format">Date order (for slash dates)</label>
+              <select id="date_format" name="date_format" class="form-control">
+                <option value="mdy" {% if (meta.date_format or 'mdy') == 'mdy' %}selected{% endif %}>MM/DD/YYYY — US (e.g. 03/04/2025 = March 4)</option>
+                <option value="dmy" {% if meta.date_format == 'dmy' %}selected{% endif %}>DD/MM/YYYY — International (e.g. 03/04/2025 = April 3)</option>
+              </select>
+              <div class="form-help">ISO dates (<span class="mono">YYYY-MM-DD</span>) are always accepted.</div>
             </div>
+          </div>
+          <div class="form-group">
+            <label for="img_folder">Local image folder path on server (optional)</label>
+            <input id="img_folder" type="text" name="image_folder" class="form-control mono" value="{{ meta.image_folder or '' }}" placeholder="e.g. /home/museum/photos">
+            <div class="form-help">Used when a column is mapped to <em>Image filename(s)</em>.</div>
           </div>
 
           <div style="display:flex;gap:24px;flex-wrap:wrap;margin-bottom:16px;">

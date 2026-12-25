@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Response, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from starlette.background import BackgroundTask
 from sqlalchemy import select
@@ -21,6 +21,7 @@ from app.security import create_user_session, get_db, require_admin
 from app.services.audit_service import log_audit_event
 from app.services.backup_service import (
     browse_host_directories,
+    clear_backup_error,
     create_backup_file_for_download,
     create_backup_to_folder,
     ensure_staging_parent,
@@ -667,6 +668,16 @@ def download_one_click_backup_route(
         filename=res.filename,
         background=BackgroundTask(shutil.rmtree, str(tmp_dir), True),
     )
+
+
+@router.post("/settings/backup/dismiss-error")
+def dismiss_backup_error_route(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_admin),
+):
+    clear_backup_error(db)
+    db.commit()
+    return RedirectResponse(url="/settings/backup", status_code=303)
 
 
 @router.post("/settings/backup/run-folder")

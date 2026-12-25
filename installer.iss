@@ -53,8 +53,11 @@ Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
 [Run]
-; For all-users installs with autostart enabled: register a SYSTEM startup task and start it immediately
-Filename: "schtasks.exe"; Parameters: "/Create /F /TN ""ShoeboxServer"" /RU SYSTEM /SC ONSTART /RL HIGHEST /TR ""\""{app}\{#MyAppExeName}\"" --no-browser --no-tray"""; Flags: runhidden; Tasks: autostart_service
+; For all-users installs with autostart enabled: register a SYSTEM startup task with no 72-hour stop limit, no battery stop, and restart-on-failure
+Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -Command ""$action = New-ScheduledTaskAction -Execute '{app}\{#MyAppExeName}' -Argument '--no-browser --no-tray'; $trigger = New-ScheduledTaskTrigger -AtStartup; $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest; $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Seconds 0) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1); Register-ScheduledTask -TaskName 'ShoeboxServer' -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null"""; Flags: runhidden; Tasks: autostart_service
+; Allow LAN access on Private networks only (SYSTEM services cannot trigger interactive Firewall prompts)
+Filename: "netsh.exe"; Parameters: "advfirewall firewall delete rule name=""Shoebox Server"""; Flags: runhidden; Tasks: autostart_service
+Filename: "netsh.exe"; Parameters: "advfirewall firewall add rule name=""Shoebox Server"" dir=in action=allow program=""{app}\{#MyAppExeName}"" profile=private enable=yes"; Flags: runhidden; Tasks: autostart_service
 Filename: "schtasks.exe"; Parameters: "/Run /TN ""ShoeboxServer"""; Flags: runhidden; Tasks: autostart_service
 ; Launch Shoebox (if the background task is already running, this simply opens the browser to the homepage)
 Filename: "{app}\{#MyAppExeName}"; Description: "Open {#MyAppName} now"; Flags: nowait postinstall skipifsilent
@@ -62,3 +65,4 @@ Filename: "{app}\{#MyAppExeName}"; Description: "Open {#MyAppName} now"; Flags: 
 [UninstallRun]
 Filename: "schtasks.exe"; Parameters: "/End /TN ""ShoeboxServer"""; Flags: runhidden; RunOnceId: "StopShoeboxTask"; Check: IsAdminInstallMode
 Filename: "schtasks.exe"; Parameters: "/Delete /F /TN ""ShoeboxServer"""; Flags: runhidden; RunOnceId: "DeleteShoeboxTask"; Check: IsAdminInstallMode
+Filename: "netsh.exe"; Parameters: "advfirewall firewall delete rule name=""Shoebox Server"""; Flags: runhidden; RunOnceId: "DeleteShoeboxFirewallRule"; Check: IsAdminInstallMode

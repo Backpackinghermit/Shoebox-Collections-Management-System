@@ -11,17 +11,19 @@ import time
 from alembic import command
 from alembic.config import Config as AlembicConfig
 from alembic.script import ScriptDirectory
-from fastapi import FastAPI, Request
-from fastapi.responses import PlainTextResponse
+from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from app.config import AppConfig, get_bundle_root, load_config
 from app.database import create_db_engine, create_session_factory
+from app.models import User
 from app.modules import OPTIONAL_MODULES
 from app.routers import accessions, auth, condition_checks, exhibitions, imports, loans, objects, recent, reports, settings, setup, vocabularies
-from app.security import LoginRateLimiter, hash_password, resolve_session_user
-from app.services.backup_service import BackupScheduler
+from app.security import LoginRateLimiter, hash_password, require_user, resolve_session_user
+from app.services.backup_service import BackupScheduler, get_backup_error_state
+from app.services.media_service import SAFE_INLINE_IMAGE_EXTENSIONS, audit_existing_image_files
 from app.services.network_service import is_request_host_and_origin_allowed
 from app.services.seed_service import seed_demo_data
 from app.services.setup_service import get_setting, is_setup_completed, set_setting
@@ -77,6 +79,8 @@ _DEMO_BLOCKED_PREFIXES = (
     "/settings/backup/restore",
     "/settings/backup/schedule",
     "/settings/backup/run-folder",
+    "/settings/backup/dismiss-error",
+    "/settings/import/",
     "/settings/general",
     "/settings/users/",
     "/profile/password",
@@ -89,7 +93,8 @@ def _is_blocked_in_demo_mode(method: str, path: str) -> bool:
         or path.startswith("/setup/fs/")
         or path.startswith("/settings/backup/download")
         or path.startswith("/settings/backup/files/")
-        or path.startswith("/imports/export")
+        or path.startswith("/settings/export")
+        or path.startswith("/settings/import/")
     ):
         return True
     if method in ("POST", "PUT", "DELETE", "PATCH"):
@@ -141,6 +146,7 @@ def create_app(
     config = load_config(data_dir)
     if auto_migrate:
         run_migrations(config)
+    audit_existing_image_files(config)
 
     engine = create_db_engine(config.database_url)
     session_factory = create_session_factory(engine)
@@ -213,23 +219,61 @@ def create_app(
                         )
         response = await call_next(request)
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
-        if path.startswith("/media/docs/"):
-            response.headers.setdefault("Content-Disposition", "attachment")
-        elif path.startswith("/media/images/") or path.startswith("/media/thumbs/") or path.startswith("/media/previews/"):
-            response.headers.setdefault("Cache-Control", "private, max-age=86400")
         if request.method in ("POST", "PUT", "DELETE") and (
             path.startswith("/settings") or path.startswith("/setup")
         ):
             app.state.allowed_hosts_cache = ("", 0.0)
         return response
 
+    def _inject_global_template_context(_request: Request) -> dict[str, object]:
+        try:
+            with session_factory() as db:
+                return {"scheduled_backup_error": get_backup_error_state(db)}
+        except Exception:
+            return {"scheduled_backup_error": None}
+
     app_dir = get_bundle_root() / "app"
-    templates = Jinja2Templates(directory=str(app_dir / "templates"))
+    templates = Jinja2Templates(
+        directory=str(app_dir / "templates"),
+        context_processors=[_inject_global_template_context],
+    )
     templates.env.globals["OPTIONAL_MODULES"] = OPTIONAL_MODULES
     templates.env.globals["demo_mode"] = config.demo_mode
     app.state.templates = templates
     app.mount("/static", StaticFiles(directory=str(app_dir / "static")), name="static")
-    app.mount("/media", StaticFiles(directory=str(config.media_dir)), name="media")
+
+    media_root = config.media_dir.resolve()
+    docs_root = config.docs_dir.resolve()
+
+    @app.get("/media/{media_path:path}", name="media")
+    def serve_authenticated_media(
+        media_path: str,
+        current_user: User = Depends(require_user),
+    ):
+        if (
+            not media_path
+            or "\x00" in media_path
+            or "\\" in media_path
+            or media_path.startswith("/")
+            or any(part in ("..", ".", "") for part in media_path.split("/"))
+        ):
+            raise HTTPException(status_code=404, detail="Media file not found.")
+        target = (media_root / media_path).resolve()
+        if not target.is_relative_to(media_root) or not target.is_file():
+            raise HTTPException(status_code=404, detail="Media file not found.")
+        headers: dict[str, str] = {
+            "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+        }
+        if target.is_relative_to(docs_root):
+            headers["Content-Disposition"] = "attachment"
+            headers["Cache-Control"] = "private, no-store"
+            return FileResponse(path=str(target), headers=headers)
+        if target.suffix.lower() not in SAFE_INLINE_IMAGE_EXTENSIONS:
+            headers["Content-Disposition"] = "attachment"
+            headers["Cache-Control"] = "private, no-store"
+            return FileResponse(path=str(target), media_type="application/octet-stream", headers=headers)
+        headers["Cache-Control"] = "private, max-age=86400"
+        return FileResponse(path=str(target), headers=headers)
 
     app.include_router(setup.router)
     app.include_router(auth.router)
@@ -246,7 +290,7 @@ def create_app(
 
     @app.get("/health")
     def health() -> dict[str, str]:
-        return {"status": "ok"}
+        return {"status": "ok", "app": "shoebox"}
 
     return app
 

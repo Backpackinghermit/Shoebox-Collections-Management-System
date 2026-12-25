@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import socket
+import ssl
 import sys
 import threading
 import time
+import urllib.error
+import urllib.request
 import webbrowser
 from pathlib import Path
 
@@ -18,11 +22,26 @@ from app.services.network_service import ensure_self_signed_cert
 from app.services.setup_service import detect_lan_ips, get_setting
 
 
-def _is_already_running(port: int) -> bool:
-    """Return True if a local server is already listening on 127.0.0.1:<port>."""
+def _probe_local_port(port: int, *, use_https: bool = False) -> str:
+    """Inspect 127.0.0.1:<port> and return 'free', 'shoebox', or 'other'."""
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
         sock.settimeout(0.5)
-        return sock.connect_ex(("127.0.0.1", port)) == 0
+        if sock.connect_ex(("127.0.0.1", port)) != 0:
+            return "free"
+
+    schemes = ("https", "http") if use_https else ("http", "https")
+    for probe_scheme in schemes:
+        url = f"{probe_scheme}://127.0.0.1:{port}/health"
+        ctx = ssl._create_unverified_context() if probe_scheme == "https" else None
+        try:
+            with urllib.request.urlopen(url, timeout=1.5, context=ctx) as resp:
+                if resp.status == 200:
+                    payload = json.loads(resp.read(4096).decode("utf-8"))
+                    if isinstance(payload, dict) and payload.get("app") == "shoebox":
+                        return "shoebox"
+        except (urllib.error.URLError, TimeoutError, ValueError, OSError):
+            continue
+    return "other"
 
 
 def _open_browser_when_ready(url: str) -> None:
@@ -159,7 +178,8 @@ def main() -> None:
         ssl_kwargs["ssl_keyfile"] = cert_info["key_path"]
 
     local_url = f"{scheme}://127.0.0.1:{port}"
-    if _is_already_running(port):
+    port_state = _probe_local_port(port, use_https=use_https)
+    if port_state == "shoebox":
         print(f"Collections Database is already running at {local_url}")
         if not args.no_browser:
             try:
@@ -167,6 +187,13 @@ def main() -> None:
             except Exception:
                 pass
         return
+    if port_state == "other":
+        print(
+            f"Error: Port {port} is already in use by another program. "
+            "Stop that service or launch Shoebox with --port <PORT>.",
+            file=sys.stderr,
+        )
+        raise SystemExit(1)
 
     hostname = socket.gethostname() or "localhost"
     print("Collections Database starting...")

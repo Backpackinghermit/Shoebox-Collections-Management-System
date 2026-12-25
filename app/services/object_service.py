@@ -10,7 +10,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import String, asc, cast, desc, exists, func, or_, select, update
+from sqlalchemy import String, asc, cast, desc, func, or_, select, update
 from sqlalchemy.orm import Session, selectinload
 
 from app.config import AppConfig
@@ -33,7 +33,7 @@ from app.models import (
 )
 from app.modules import MODULE_REGISTRY
 from app.services.audit_service import log_audit_event
-from app.services.search_service import build_object_search
+from app.services.search_service import build_object_search, escape_like
 
 _YEAR_RE = re.compile(r"\b(1[0-9]{3}|20[0-9]{2})\b")
 _SLUG_RE = re.compile(r"[^a-z0-9]+")
@@ -374,6 +374,27 @@ def _validate_core_payload(data: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _enforce_deaccession_transition(
+    *,
+    old_status: str | None,
+    new_status: str,
+    user: User,
+) -> str:
+    """Enforce admin/typed-confirmation rules for entering or leaving Deaccessioned status."""
+    clean = (new_status or "").strip()
+    is_new_deacc = clean.lower() == "deaccessioned"
+    was_deacc = (old_status or "").strip().lower() == "deaccessioned"
+    if is_new_deacc and not was_deacc:
+        raise ValueError(
+            "Deaccessioning requires administrator confirmation via the Deaccession dialog."
+        )
+    if was_deacc and not is_new_deacc and user.role != "admin":
+        raise ValueError(
+            "Only administrators can restore a deaccessioned object to active status."
+        )
+    return "Deaccessioned" if is_new_deacc else clean
+
+
 def create_object(
     db: Session,
     *,
@@ -383,6 +404,9 @@ def create_object(
 ) -> CollectionObject:
     """Validate and insert a new CollectionObject with custom fields, location history, and audit log."""
     cleaned = _validate_core_payload(data)
+    cleaned["status"] = _enforce_deaccession_transition(
+        old_status=None, new_status=cleaned["status"], user=user
+    )
 
     dup = db.execute(
         select(CollectionObject.id).where(
@@ -456,91 +480,6 @@ def create_object(
     return obj
 
 
-def update_object_status_inline(
-    db: Session,
-    *,
-    object_id: int,
-    new_status: str,
-    user: User,
-) -> CollectionObject:
-    """Update an object's status inline from the Overview page with audit logging."""
-    obj = db.get(CollectionObject, object_id)
-    if obj is None:
-        raise LookupError("Object not found.")
-    clean_status = _clean_opt(new_status, 60)
-    if not clean_status:
-        raise ValueError("Status cannot be empty.")
-    if clean_status == "Deaccessioned" and obj.status != "Deaccessioned":
-        raise ValueError("Deaccessioning requires typed confirmation via the Deaccession dialog.")
-    old_status = obj.status
-    if old_status != clean_status:
-        now = utcnow()
-        obj.status = clean_status
-        obj.version += 1
-        obj.updated_at = now
-        obj.updated_by = user.id
-        log_audit_event(
-            db,
-            user=user,
-            entity_type="object",
-            entity_id=obj.id,
-            action="update",
-            summary=f"Changed status of {obj.accession_number} from '{old_status}' to '{clean_status}'",
-            changes={"status": {"old": old_status, "new": clean_status}},
-        )
-        record_recent_object_event(db, user=user, object_id=obj.id, action="edited")
-        db.commit()
-        db.refresh(obj)
-    return obj
-
-
-def deaccession_object(
-    db: Session,
-    *,
-    object_id: int,
-    confirmation_text: str,
-    reason: str | None,
-    user: User,
-) -> CollectionObject:
-    """Mark an object as Deaccessioned after verifying exact typed confirmation."""
-    obj = db.get(CollectionObject, object_id)
-    if obj is None:
-        raise LookupError("Object not found.")
-    if (confirmation_text or "").strip() != "DEACCESSION":
-        raise ValueError("Please type DEACCESSION exactly to confirm deaccessioning this object.")
-    old_status = obj.status
-    now = utcnow()
-    obj.status = "Deaccessioned"
-    if reason and reason.strip():
-        note_line = f"[Deaccessioned {now.strftime('%Y-%m-%d')}] {reason.strip()}"
-        obj.notes = f"{obj.notes}\n{note_line}".strip() if obj.notes else note_line
-    obj.version += 1
-    obj.updated_at = now
-    obj.updated_by = user.id
-    log_audit_event(
-        db,
-        user=user,
-        entity_type="object",
-        entity_id=obj.id,
-        action="deaccession",
-        summary=f"Deaccessioned {obj.accession_number} ('{obj.title}')",
-        changes={"status": {"old": old_status, "new": "Deaccessioned"}},
-    )
-    db.commit()
-    db.refresh(obj)
-    return obj
-
-
-def list_deaccessioned_objects(db: Session) -> list[CollectionObject]:
-    """Return all deaccessioned objects ordered by most recently updated."""
-    stmt = (
-        select(CollectionObject)
-        .where(CollectionObject.status == "Deaccessioned")
-        .order_by(CollectionObject.updated_at.desc(), CollectionObject.accession_number.asc())
-    )
-    return list(db.execute(stmt).scalars().all())
-
-
 def update_object(
     db: Session,
     *,
@@ -576,6 +515,9 @@ def update_object(
         )
 
     cleaned = _validate_core_payload(data)
+    cleaned["status"] = _enforce_deaccession_transition(
+        old_status=obj.status, new_status=cleaned["status"], user=user
+    )
 
     dup = db.execute(
         select(CollectionObject.id).where(
@@ -733,8 +675,9 @@ def update_object_status_inline(
     clean_status = _clean_opt(new_status, 60)
     if not clean_status:
         raise ValueError("Status cannot be empty.")
-    if clean_status == "Deaccessioned" and obj.status != "Deaccessioned":
-        raise ValueError("Deaccessioning requires typed confirmation via the Deaccession dialog.")
+    clean_status = _enforce_deaccession_transition(
+        old_status=obj.status, new_status=clean_status, user=user
+    )
     old_status = obj.status
     if old_status != clean_status:
         now = utcnow()
@@ -766,6 +709,8 @@ def deaccession_object(
     user: User,
 ) -> CollectionObject:
     """Mark an object as Deaccessioned after verifying exact typed confirmation."""
+    if user.role != "admin":
+        raise ValueError("Only administrators can deaccession objects.")
     obj = db.get(CollectionObject, object_id)
     if obj is None:
         raise LookupError("Object not found.")
@@ -823,6 +768,23 @@ def delete_object(
     obj = db.execute(stmt).scalar_one_or_none()
     if obj is None:
         raise LookupError("Object not found.")
+
+    open_loans = list(
+        db.execute(
+            select(Loan.loan_number)
+            .join(LoanObject, LoanObject.loan_id == Loan.id)
+            .where(LoanObject.object_id == object_id, Loan.status != "returned")
+            .order_by(Loan.loan_number.asc())
+        )
+        .scalars()
+        .all()
+    )
+    if open_loans:
+        joined = ", ".join(open_loans)
+        raise ValueError(
+            f"Cannot delete {obj.accession_number} while it is attached to open loan(s) ({joined}). "
+            "Mark the loan Returned or remove the object from the loan first."
+        )
 
     disk_paths = []
     for im in obj.images:
@@ -984,13 +946,17 @@ def query_objects(
 
     # Column-header filters
     if f_accession.strip():
-        stmt = stmt.where(func.lower(CollectionObject.accession_number).like(f"%{f_accession.strip().lower()}%"))
+        pat = f"%{escape_like(f_accession.strip().lower())}%"
+        stmt = stmt.where(func.lower(CollectionObject.accession_number).like(pat, escape="\\"))
     if f_title.strip():
-        stmt = stmt.where(func.lower(CollectionObject.title).like(f"%{f_title.strip().lower()}%"))
+        pat = f"%{escape_like(f_title.strip().lower())}%"
+        stmt = stmt.where(func.lower(CollectionObject.title).like(pat, escape="\\"))
     if f_maker.strip():
-        stmt = stmt.where(func.lower(CollectionObject.maker).like(f"%{f_maker.strip().lower()}%"))
+        pat = f"%{escape_like(f_maker.strip().lower())}%"
+        stmt = stmt.where(func.lower(CollectionObject.maker).like(pat, escape="\\"))
     if f_medium.strip():
-        stmt = stmt.where(func.lower(CollectionObject.medium).like(f"%{f_medium.strip().lower()}%"))
+        pat = f"%{escape_like(f_medium.strip().lower())}%"
+        stmt = stmt.where(func.lower(CollectionObject.medium).like(pat, escape="\\"))
     if f_date_min is not None:
         stmt = stmt.where(CollectionObject.date_end >= f_date_min)
     if f_date_max is not None:
@@ -1007,15 +973,15 @@ def query_objects(
             if not cf_clean or cf_id not in defs_by_id:
                 continue
             has_any_cf_filter = True
-            cf_pat = f"%{cf_clean.lower()}%"
+            cf_pat = f"%{escape_like(cf_clean.lower())}%"
             stmt = stmt.where(
                 CollectionObject.id.in_(
                     select(CustomFieldValue.object_id).where(
                         CustomFieldValue.field_id == cf_id,
                         or_(
-                            func.lower(CustomFieldValue.value_text).like(cf_pat),
-                            cast(CustomFieldValue.value_number, String).like(cf_pat),
-                            cast(CustomFieldValue.value_date, String).like(cf_pat),
+                            func.lower(CustomFieldValue.value_text).like(cf_pat, escape="\\"),
+                            cast(CustomFieldValue.value_number, String).like(cf_pat, escape="\\"),
+                            cast(CustomFieldValue.value_date, String).like(cf_pat, escape="\\"),
                         ),
                     )
                 )
@@ -1310,12 +1276,12 @@ def search_objects_for_picker(db: Session, q: str = "", limit: int = 40) -> list
     stmt = select(CollectionObject)
     clean = (q or "").strip()
     if clean:
-        pat = f"%{clean.lower()}%"
+        pat = f"%{escape_like(clean.lower())}%"
         stmt = stmt.where(
             or_(
-                func.lower(CollectionObject.accession_number).like(pat),
-                func.lower(CollectionObject.title).like(pat),
-                func.lower(CollectionObject.maker).like(pat),
+                func.lower(CollectionObject.accession_number).like(pat, escape="\\"),
+                func.lower(CollectionObject.title).like(pat, escape="\\"),
+                func.lower(CollectionObject.maker).like(pat, escape="\\"),
             )
         )
     stmt = stmt.order_by(CollectionObject.accession_number.asc()).limit(limit)

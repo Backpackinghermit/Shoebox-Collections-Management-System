@@ -311,6 +311,8 @@ async def save_import_mapping_step_route(
 
     meta["mapping"] = col_mapping
     meta["multi_value_delimiter"] = str(form.get("multi_value_delimiter") or ";")[:4]
+    raw_df = str(form.get("date_format") or "mdy").strip().lower()
+    meta["date_format"] = "dmy" if raw_df == "dmy" else "mdy"
     meta["image_folder"] = str(form.get("image_folder") or "").strip()
     meta["auto_create_locations"] = bool(form.get("auto_create_locations"))
     meta["auto_add_choices"] = bool(form.get("auto_add_choices"))

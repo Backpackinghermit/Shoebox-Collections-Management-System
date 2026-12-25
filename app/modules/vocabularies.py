@@ -40,27 +40,39 @@ class VocabulariesModule:
         # Match objects containing any active vocabulary term whose term or synonyms match
         # `like_pattern` across standard and custom text fields. (Full hierarchy + Boolean
         # expansion lives in app.services.search_service.build_object_search.)
-        term_like = "%" + func.lower(VocabularyTerm.term) + "%"
+        term_like = (
+            "%"
+            + func.replace(
+                func.replace(
+                    func.replace(func.lower(VocabularyTerm.term), "\\", "\\\\"),
+                    "%",
+                    "\\%",
+                ),
+                "_",
+                "\\_",
+            )
+            + "%"
+        )
         return exists(
             select(VocabularyTerm.id)
             .join(Vocabulary, Vocabulary.id == VocabularyTerm.vocabulary_id)
             .where(
                 VocabularyTerm.is_active.is_(True),
                 or_(
-                    func.lower(VocabularyTerm.term).like(like_pattern),
-                    func.lower(VocabularyTerm.synonyms).like(like_pattern),
+                    func.lower(VocabularyTerm.term).like(like_pattern, escape="\\"),
+                    func.lower(VocabularyTerm.synonyms).like(like_pattern, escape="\\"),
                 ),
                 or_(
-                    func.lower(CollectionObject.object_type).like(term_like),
-                    func.lower(CollectionObject.medium).like(term_like),
-                    func.lower(CollectionObject.keywords).like(term_like),
-                    func.lower(CollectionObject.maker).like(term_like),
-                    func.lower(CollectionObject.condition).like(term_like),
-                    func.lower(CollectionObject.credit_line).like(term_like),
+                    func.lower(CollectionObject.object_type).like(term_like, escape="\\"),
+                    func.lower(CollectionObject.medium).like(term_like, escape="\\"),
+                    func.lower(CollectionObject.keywords).like(term_like, escape="\\"),
+                    func.lower(CollectionObject.maker).like(term_like, escape="\\"),
+                    func.lower(CollectionObject.condition).like(term_like, escape="\\"),
+                    func.lower(CollectionObject.credit_line).like(term_like, escape="\\"),
                     exists(
                         select(CustomFieldValue.id).where(
                             CustomFieldValue.object_id == CollectionObject.id,
-                            func.lower(CustomFieldValue.value_text).like(term_like),
+                            func.lower(CustomFieldValue.value_text).like(term_like, escape="\\"),
                         )
                     ),
                 ),

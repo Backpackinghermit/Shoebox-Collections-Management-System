@@ -15,6 +15,12 @@
         </p>
       </div>
 
+      {% if demo_mode %}
+      <div class="alert alert-warning" role="status" style="margin:0;">
+        <strong>Demo Mode:</strong> Spreadsheet imports, exports, and undo actions are disabled in the public demo.
+      </div>
+      {% endif %}
+
       {% if flash_message %}
       <div class="alert alert-success" role="status" style="margin:0;">{{ flash_message }}</div>
       {% endif %}
@@ -35,7 +41,7 @@
               <label for="import_file_input">Spreadsheet file (.csv, .tsv, .xlsx) *</label>
               <input id="import_file_input" type="file" name="file" accept=".csv,.tsv,.xlsx" required class="form-control">
             </div>
-            <button type="submit" class="btn btn-primary">Upload &amp; preview →</button>
+            <button type="submit" class="btn btn-primary" {% if demo_mode %}disabled{% endif %}>Upload &amp; preview →</button>
           </form>
         </div>
 
@@ -47,8 +53,13 @@
           </p>
 
           <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:18px;">
+            {% if demo_mode %}
+            <button type="button" class="btn btn-primary" disabled>Download full CSV</button>
+            <button type="button" class="btn" disabled>Download full XLSX</button>
+            {% else %}
             <a href="/settings/export?format=csv&amp;export_scope=full" class="btn btn-primary">Download full CSV</a>
             <a href="/settings/export?format=xlsx&amp;export_scope=full" class="btn">Download full XLSX</a>
+            {% endif %}
           </div>
 
             <form method="get" action="/settings/export" style="border-top:1px solid var(--border-subtle);padding-top:14px;">
@@ -68,7 +79,7 @@
                 <option value="csv">CSV</option>
                 <option value="xlsx">XLSX</option>
               </select>
-              <button type="submit" class="btn">Export view</button>
+              <button type="submit" class="btn" {% if demo_mode %}disabled{% endif %}>Export view</button>
             </div>
             <div style="margin-top:8px;">
               <label for="export_q" style="display:block;font-size:13px;font-weight:500;margin-bottom:4px;">Only objects matching search (optional)</label>
@@ -129,7 +140,7 @@
                       {{ edited_count }} object(s) edited since import — discard those edits
                     </label>
                     {% endif %}
-                    <button type="submit" class="btn btn-sm" style="color:var(--chip-red);">Undo import</button>
+                    <button type="submit" class="btn btn-sm" style="color:var(--chip-red);" {% if demo_mode %}disabled{% endif %}>Undo import</button>
                   </form>
                   {% else %}
                   <span style="font-size:12px;color:var(--text-secondary);">Undone</span>

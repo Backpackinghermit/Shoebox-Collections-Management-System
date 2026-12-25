@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import csv
 import io
+import re
+from typing import Any
 from openpyxl import Workbook
 from openpyxl.styles import Font
 from sqlalchemy import select
@@ -25,6 +27,29 @@ from app.services.object_service import (
     list_custom_field_definitions,
     query_objects,
 )
+
+
+_PLAIN_NUMBER_RE = re.compile(r"^[+-]?\d+(?:\.\d+)?$")
+
+
+def sanitize_csv_cell(value: Any) -> str:
+    """Neutralize spreadsheet formula injection while preserving plain negative/positive numbers."""
+    if value is None:
+        return ""
+    text = str(value)
+    if not text:
+        return ""
+    first = text[0]
+    if first in ("=", "@", "\t", "\r"):
+        return "'" + text
+    if first in ("+", "-"):
+        if _PLAIN_NUMBER_RE.fullmatch(text.strip()):
+            return text
+        return "'" + text
+    stripped = text.lstrip(" ")
+    if stripped and stripped[0] in ("=", "@"):
+        return "'" + text
+    return text
 
 
 def _collect_export_dataset(
@@ -203,8 +228,8 @@ def export_collection_csv(
     )
     buf = io.StringIO()
     writer = csv.writer(buf)
-    writer.writerow(headers)
-    writer.writerows(rows)
+    writer.writerow([sanitize_csv_cell(h) for h in headers])
+    writer.writerows([[sanitize_csv_cell(cell) for cell in row] for row in rows])
     return ("\ufeff" + buf.getvalue()).encode("utf-8")
 
 

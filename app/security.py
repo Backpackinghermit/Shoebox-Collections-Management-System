@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError
 from fastapi import Depends, HTTPException, Request, status
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.models import User, UserSession
@@ -70,6 +70,12 @@ def delete_user_session(db: Session, raw_token: str | None) -> None:
     if sess is not None:
         db.delete(sess)
         db.commit()
+
+
+def revoke_all_user_sessions(db: Session, user_id: int) -> int:
+    """Delete all active session rows for the given user and return the count removed."""
+    result = db.execute(delete(UserSession).where(UserSession.user_id == user_id))
+    return int(result.rowcount or 0)
 
 
 def resolve_session_user(db: Session, raw_token: str | None) -> User | None:

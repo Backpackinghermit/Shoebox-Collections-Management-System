@@ -116,8 +116,8 @@ class ExhibitionsModule:
             .join(Exhibition, Exhibition.id == ExhibitionObject.exhibition_id)
             .where(
                 or_(
-                    func.lower(Exhibition.name).like(like_pattern),
-                    func.lower(Exhibition.venue).like(like_pattern),
+                    func.lower(Exhibition.name).like(like_pattern, escape="\\"),
+                    func.lower(Exhibition.venue).like(like_pattern, escape="\\"),
                 )
             )
         )

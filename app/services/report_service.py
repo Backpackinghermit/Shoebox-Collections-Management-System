@@ -11,6 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from app.models import CollectionObject, ObjectImage
+from app.services.export_service import sanitize_csv_cell
 from app.services.location_service import list_active_locations
 from app.services.object_service import DEFAULT_STATUS_OPTIONS
 
@@ -81,13 +82,13 @@ def stream_report_csv(headers: list[str], rows: Iterator[list[Any]]) -> Iterator
     """Yield CSV lines incrementally so large reports never buffer in memory."""
     buf = io.StringIO()
     writer = csv.writer(buf)
-    writer.writerow(headers)
+    writer.writerow([sanitize_csv_cell(h) for h in headers])
     yield buf.getvalue()
     buf.seek(0)
     buf.truncate(0)
 
     for row in rows:
-        writer.writerow(["" if v is None else str(v) for v in row])
+        writer.writerow([sanitize_csv_cell(v) for v in row])
         yield buf.getvalue()
         buf.seek(0)
         buf.truncate(0)

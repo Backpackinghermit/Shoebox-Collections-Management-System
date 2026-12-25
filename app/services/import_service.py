@@ -9,7 +9,7 @@ import json
 import re
 import uuid
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
@@ -22,21 +22,25 @@ from sqlalchemy.orm import Session, selectinload
 from app.config import AppConfig
 from app.models import (
     CollectionObject,
+    ConditionReport,
     CustomFieldDefinition,
     CustomFieldValue,
     ExhibitionObject,
     ImportJob,
     ImportJobRow,
     ImportMapping,
+    ListItem,
     LoanObject,
     Location,
     LocationHistory,
+    ObjectDocument,
     ObjectImage,
     User,
     utcnow,
 )
 from app.services.audit_service import log_audit_event
-from app.services.media_service import add_object_image
+from app.services.export_service import sanitize_csv_cell
+from app.services.media_service import preview_rel_for_image, resolve_detected_image_format
 from app.services.object_service import (
     get_custom_field_choices,
     list_custom_field_definitions,
@@ -161,6 +165,7 @@ def create_import_session(
         "header_row": parsed["header_row"],
         "mapping": {},
         "multi_value_delimiter": ";",
+        "date_format": "mdy",
         "image_folder": "",
         "auto_create_locations": True,
         "auto_add_choices": True,
@@ -420,10 +425,20 @@ def apply_saved_mapping_to_headers(mapping_record: ImportMapping, headers: list[
     return result
 
 
-def _parse_flexible_import_date(raw: str) -> date:
-    """Parse common spreadsheet date formats (YYYY-MM-DD, MM/DD/YYYY, YYYY/MM/DD, YYYY-MM, YYYY)."""
+def _as_utc(dt: datetime | None) -> datetime | None:
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def _parse_flexible_import_date(raw: str, *, date_format: str = "mdy") -> date:
+    """Parse common spreadsheet date formats honoring MM/DD/YYYY ('mdy') or DD/MM/YYYY ('dmy')."""
     clean = raw.strip()
-    for fmt in ("%Y-%m-%d", "%m/%d/%Y", "%m/%d/%y", "%Y/%m/%d", "%d-%b-%Y"):
+    is_dmy = str(date_format or "mdy").lower() == "dmy"
+    slash_fmts = ("%d/%m/%Y", "%d/%m/%y") if is_dmy else ("%m/%d/%Y", "%m/%d/%y")
+    for fmt in ("%Y-%m-%d", "%Y/%m/%d", "%d-%b-%Y", *slash_fmts):
         try:
             return datetime.strptime(clean, fmt).date()
         except ValueError:
@@ -432,7 +447,14 @@ def _parse_flexible_import_date(raw: str) -> date:
         return date.fromisoformat(f"{clean}-01")
     if re.fullmatch(r"\d{4}", clean):
         return date(int(clean), 1, 1)
-    raise ValueError(f"Unrecognized date '{clean}' (expected YYYY-MM-DD or MM/DD/YYYY).")
+    expected_fmt = "DD/MM/YYYY" if is_dmy else "MM/DD/YYYY"
+    if re.fullmatch(r"\d{1,2}/\d{1,2}/\d{2,4}", clean):
+        other = "month-first (MM/DD/YYYY)" if is_dmy else "day-first (DD/MM/YYYY)"
+        raise ValueError(
+            f"Unrecognized date '{clean}' for {expected_fmt} "
+            f"(if your spreadsheet uses {other} dates, change Date order in Step 2)."
+        )
+    raise ValueError(f"Unrecognized date '{clean}' (expected YYYY-MM-DD or {expected_fmt}).")
 
 
 def _normalize_multivalue(raw: str, delim: str) -> str:
@@ -461,6 +483,7 @@ def validate_and_dry_run(
     col_mapping: dict[str, str] = meta.get("mapping") or {}
     mode: str = meta.get("mode") or "skip"
     mv_delim: str = meta.get("multi_value_delimiter") or ";"
+    date_format: str = "dmy" if str(meta.get("date_format") or "mdy").lower() == "dmy" else "mdy"
     image_folder_str: str = (meta.get("image_folder") or "").strip()
     auto_create_locations = bool(meta.get("auto_create_locations", True))
     auto_add_choices = bool(meta.get("auto_add_choices", True))
@@ -635,7 +658,7 @@ def validate_and_dry_run(
                         row_has_error = True
                 elif defn.field_type == "date":
                     try:
-                        dt = _parse_flexible_import_date(raw_val)
+                        dt = _parse_flexible_import_date(raw_val, date_format=date_format)
                         row_cf[fid] = (None, None, dt, None)
                     except ValueError as exc:
                         issues.append(
@@ -745,7 +768,7 @@ def validate_and_dry_run(
         parsed_acc_date: date | None = None
         if row_core.get("accession_date"):
             try:
-                parsed_acc_date = _parse_flexible_import_date(row_core["accession_date"])
+                parsed_acc_date = _parse_flexible_import_date(row_core["accession_date"], date_format=date_format)
             except ValueError as exc:
                 issues.append(
                     ValidationIssue(
@@ -868,7 +891,13 @@ def build_error_report_csv(issues: list[ValidationIssue]) -> bytes:
     writer = csv.writer(buf)
     writer.writerow(["row_number", "accession_number", "column", "severity", "message"])
     for iss in issues:
-        writer.writerow([iss.row_number, iss.accession_number, iss.column, iss.severity, iss.message])
+        writer.writerow([
+            sanitize_csv_cell(iss.row_number),
+            sanitize_csv_cell(iss.accession_number),
+            sanitize_csv_cell(iss.column),
+            sanitize_csv_cell(iss.severity),
+            sanitize_csv_cell(iss.message),
+        ])
     return ("\ufeff" + buf.getvalue()).encode("utf-8")
 
 
@@ -960,23 +989,26 @@ def _attach_import_image_in_tx(
 ) -> None:
     """Copy and thumbnail an image inside the active transaction without intermediate commits."""
     import hashlib as _hl
-    import mimetypes as _mt
-    from PIL import Image, ImageOps
+    from PIL import Image, ImageOps, UnidentifiedImageError
 
     data_bytes = img_path.read_bytes()
-    with Image.open(io.BytesIO(data_bytes)) as opened:
-        transposed = ImageOps.exif_transpose(opened)
-        width, height = transposed.size
-        img_format = (opened.format or "PNG").upper()
-        thumb = transposed.copy()
-        if thumb.mode not in ("RGB", "RGBA"):
-            thumb = thumb.convert("RGB")
-        thumb.thumbnail((240, 240))
-        tbuf = io.BytesIO()
-        thumb.save(tbuf, format="PNG")
-        thumb_bytes = tbuf.getvalue()
+    try:
+        with Image.open(io.BytesIO(data_bytes)) as raw_img:
+            raw_img.verify()
+        with Image.open(io.BytesIO(data_bytes)) as opened:
+            ext, mime = resolve_detected_image_format(opened.format)
+            transposed = ImageOps.exif_transpose(opened)
+            width, height = transposed.size
+            thumb = transposed.copy()
+            if thumb.mode not in ("RGB", "RGBA"):
+                thumb = thumb.convert("RGB")
+            thumb.thumbnail((240, 240))
+            tbuf = io.BytesIO()
+            thumb.save(tbuf, format="PNG")
+            thumb_bytes = tbuf.getvalue()
+    except (UnidentifiedImageError, OSError) as exc:
+        raise ValueError(f"'{img_path.name}' is not a valid image.") from exc
 
-    ext = img_path.suffix.lower() or f".{img_format.lower()}"
     uid = uuid.uuid4().hex[:12]
     img_rel = f"images/{obj.id}_{uid}{ext}"
     thumb_rel = f"thumbs/{obj.id}_{uid}_thumb.png"
@@ -988,7 +1020,6 @@ def _attach_import_image_in_tx(
     thumb_abs.write_bytes(thumb_bytes)
     written_files.append(thumb_abs)
 
-    guessed_mime, _ = _mt.guess_type(img_path.name)
     existing_count = db.execute(
         select(func.count(ObjectImage.id)).where(ObjectImage.object_id == obj.id)
     ).scalar_one()
@@ -999,7 +1030,7 @@ def _attach_import_image_in_tx(
             file_path=img_rel,
             thumb_path=thumb_rel,
             original_filename=img_path.name[:255],
-            mime_type=(guessed_mime or f"image/{img_format.lower()}")[:100],
+            mime_type=mime,
             file_size=len(data_bytes),
             sha256=_hl.sha256(data_bytes).hexdigest(),
             width=width,
@@ -1141,13 +1172,20 @@ def commit_import_session(
                         user=user,
                         written_files=written_files,
                     )
+                db.flush()
+                imported_img_ids = [im.id for im in obj.images]
 
                 db.add(
                     ImportJobRow(
                         job_id=job.id,
                         object_id=obj.id,
                         operation="created",
-                        previous_state_json=None,
+                        previous_state_json=json.dumps(
+                            {
+                                "imported_image_ids": imported_img_ids,
+                                "version_after": 1,
+                            }
+                        ),
                     )
                 )
                 log_audit_event(
@@ -1245,6 +1283,10 @@ def commit_import_session(
                         user=user,
                         written_files=written_files,
                     )
+                db.flush()
+                snap_data = json.loads(prior_snapshot)
+                snap_data["post_image_ids"] = [im.id for im in obj.images]
+                prior_snapshot_with_post = json.dumps(snap_data)
 
                 obj.version += 1
                 obj.updated_at = now
@@ -1255,7 +1297,7 @@ def commit_import_session(
                         job_id=job.id,
                         object_id=obj.id,
                         operation="updated",
-                        previous_state_json=prior_snapshot,
+                        previous_state_json=prior_snapshot_with_post,
                     )
                 )
                 changes = {
@@ -1326,21 +1368,124 @@ def _expected_version_after(jrow: ImportJobRow) -> int | None:
     return None
 
 
+def _parse_job_row_state(jrow: ImportJobRow) -> dict[str, Any]:
+    if not jrow.previous_state_json:
+        return {}
+    try:
+        data = json.loads(jrow.previous_state_json)
+        return data if isinstance(data, dict) else {}
+    except ValueError:
+        return {}
+
+
 def find_objects_edited_since_import(db: Session, job_id: int) -> list[CollectionObject]:
-    """Objects touched by an import that someone has edited afterwards (undo would discard those edits)."""
+    """Objects touched by an import that were edited or gained attachments/links afterwards."""
+    job = db.get(ImportJob, job_id)
+    job_created_at = _as_utc(job.created_at) if job is not None else None
     job_rows = list(
         db.execute(select(ImportJobRow).where(ImportJobRow.job_id == job_id)).scalars().all()
     )
-    expected = {r.object_id: _expected_version_after(r) for r in job_rows if r.object_id is not None}
-    if not expected:
+    row_by_oid: dict[int, ImportJobRow] = {}
+    for r in job_rows:
+        if r.object_id is not None:
+            row_by_oid[r.object_id] = r
+    if not row_by_oid:
         return []
-    objs = db.execute(
-        select(CollectionObject).where(CollectionObject.id.in_(list(expected)))
-    ).scalars().all()
-    return [
-        o for o in objs
-        if expected.get(o.id) is not None and o.version != expected[o.id]
-    ]
+
+    object_ids = list(row_by_oid)
+    objs = list(
+        db.execute(
+            select(CollectionObject).where(CollectionObject.id.in_(object_ids))
+        ).scalars().all()
+    )
+    if not objs:
+        return []
+
+    imgs_by_oid: dict[int, list[tuple[int, datetime | None]]] = {oid: [] for oid in object_ids}
+    for im_id, oid, up_at in db.execute(
+        select(ObjectImage.id, ObjectImage.object_id, ObjectImage.uploaded_at).where(
+            ObjectImage.object_id.in_(object_ids)
+        )
+    ).all():
+        imgs_by_oid[oid].append((im_id, _as_utc(up_at)))
+
+    docs_by_oid: dict[int, list[datetime | None]] = {oid: [] for oid in object_ids}
+    for oid, up_at in db.execute(
+        select(ObjectDocument.object_id, ObjectDocument.uploaded_at).where(
+            ObjectDocument.object_id.in_(object_ids)
+        )
+    ).all():
+        docs_by_oid[oid].append(_as_utc(up_at))
+
+    crs_by_oid: dict[int, list[datetime | None]] = {oid: [] for oid in object_ids}
+    for oid, cr_at in db.execute(
+        select(ConditionReport.object_id, ConditionReport.created_at).where(
+            ConditionReport.object_id.in_(object_ids)
+        )
+    ).all():
+        crs_by_oid[oid].append(_as_utc(cr_at))
+
+    parts_by_oid: dict[int, list[datetime | None]] = {oid: [] for oid in object_ids}
+    for parent_oid, cr_at in db.execute(
+        select(CollectionObject.parent_object_id, CollectionObject.created_at).where(
+            CollectionObject.parent_object_id.in_(object_ids)
+        )
+    ).all():
+        if parent_oid is not None:
+            parts_by_oid[parent_oid].append(_as_utc(cr_at))
+
+    lists_by_oid: dict[int, list[datetime | None]] = {oid: [] for oid in object_ids}
+    for oid, add_at in db.execute(
+        select(ListItem.object_id, ListItem.added_at).where(
+            ListItem.object_id.in_(object_ids)
+        )
+    ).all():
+        lists_by_oid[oid].append(_as_utc(add_at))
+
+    def _any_after(timestamps: list[datetime | None]) -> bool:
+        if job_created_at is None:
+            return False
+        return any(ts is not None and ts > job_created_at for ts in timestamps)
+
+    edited: list[CollectionObject] = []
+    for o in objs:
+        jrow = row_by_oid[o.id]
+        state = _parse_job_row_state(jrow)
+        expected_ver = _expected_version_after(jrow)
+        if expected_ver is not None and o.version != expected_ver:
+            edited.append(o)
+            continue
+
+        if jrow.operation == "created":
+            if "imported_image_ids" in state:
+                known_imgs = set(state["imported_image_ids"])
+                has_new_img = any(im_id not in known_imgs for im_id, _ in imgs_by_oid[o.id])
+            else:
+                has_new_img = _any_after([ts for _, ts in imgs_by_oid[o.id]])
+            if (
+                has_new_img
+                or docs_by_oid[o.id]
+                or crs_by_oid[o.id]
+                or parts_by_oid[o.id]
+                or lists_by_oid[o.id]
+            ):
+                edited.append(o)
+        elif jrow.operation == "updated":
+            if "post_image_ids" in state:
+                known_imgs = set(state["post_image_ids"])
+                has_new_img = any(im_id not in known_imgs for im_id, _ in imgs_by_oid[o.id])
+            else:
+                has_new_img = _any_after([ts for _, ts in imgs_by_oid[o.id]])
+            if (
+                has_new_img
+                or _any_after(docs_by_oid[o.id])
+                or _any_after(crs_by_oid[o.id])
+                or _any_after(parts_by_oid[o.id])
+                or _any_after(lists_by_oid[o.id])
+            ):
+                edited.append(o)
+
+    return edited
 
 
 def list_import_jobs(db: Session, limit: int = 50) -> list[tuple[ImportJob, str, int]]:
@@ -1404,7 +1549,8 @@ def undo_import_job(
         sample = ", ".join(o.accession_number for o in edited[:5])
         more = f" and {len(edited) - 5} more" if len(edited) > 5 else ""
         raise ValueError(
-            f"{len(edited)} object(s) from this import were edited afterwards ({sample}{more}). "
+            f"{len(edited)} object(s) from this import were edited or had photos, documents, "
+            f"condition reports, parts, or list memberships added afterwards ({sample}{more}). "
             "Undoing will discard those later edits. Tick the confirmation box to undo anyway."
         )
 
@@ -1425,6 +1571,7 @@ def undo_import_job(
                 for im in obj.images:
                     disk_files_to_remove.append(config.media_dir / im.file_path)
                     disk_files_to_remove.append(config.media_dir / im.thumb_path)
+                    disk_files_to_remove.append(config.media_dir / preview_rel_for_image(im.file_path))
                 for doc in obj.documents:
                     disk_files_to_remove.append(config.media_dir / doc.file_path)
                 log_audit_event(
@@ -1497,6 +1644,7 @@ def undo_import_job(
                     if im.id not in keep_ids:
                         disk_files_to_remove.append(config.media_dir / im.file_path)
                         disk_files_to_remove.append(config.media_dir / im.thumb_path)
+                        disk_files_to_remove.append(config.media_dir / preview_rel_for_image(im.file_path))
                         obj.images.remove(im)
 
             obj.version += 1

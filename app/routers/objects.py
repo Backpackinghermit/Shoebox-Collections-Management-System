@@ -323,7 +323,7 @@ async def save_user_table_columns_route(
     return RedirectResponse(url="/", status_code=303)
 
 
-def _build_bulk_field_meta_json(custom_defs) -> str:
+def _build_bulk_field_meta(custom_defs) -> dict[str, dict[str, Any]]:
     meta: dict[str, dict[str, Any]] = {
         "status": {"type": "select", "options": DEFAULT_STATUS_OPTIONS},
         "condition": {"type": "select", "options": DEFAULT_CONDITION_OPTIONS},
@@ -334,7 +334,7 @@ def _build_bulk_field_meta_json(custom_defs) -> str:
             meta[key] = {"type": "select", "options": get_custom_field_choices(d)}
         elif d.field_type in ("date", "number"):
             meta[key] = {"type": d.field_type}
-    return json.dumps(meta).replace("<", "\\u003c")
+    return meta
 
 
 @router.get("/objects/bulk-edit", response_class=HTMLResponse)
@@ -356,7 +356,7 @@ def bulk_edit_page(
             "selected_ids": selected_ids,
             "core_fields": BULK_EDITABLE_CORE_FIELDS,
             "custom_defs": custom_defs,
-            "field_meta_json": _build_bulk_field_meta_json(custom_defs),
+            "field_meta": _build_bulk_field_meta(custom_defs),
             "locations": list_active_locations(db),
             "form_state": {
                 "action": "set_field",
@@ -416,6 +416,7 @@ def bulk_edit_preview_route(
             replace_text=replace_text,
             location_id=loc_id_int,
             move_reason=move_reason,
+            user=current_user,
         )
         version_map_json = json.dumps(preview_data["version_map"])
     except ValueError as exc:
@@ -430,7 +431,7 @@ def bulk_edit_preview_route(
             "selected_ids": obj_ids,
             "core_fields": BULK_EDITABLE_CORE_FIELDS,
             "custom_defs": custom_defs,
-            "field_meta_json": _build_bulk_field_meta_json(custom_defs),
+            "field_meta": _build_bulk_field_meta(custom_defs),
             "locations": list_active_locations(db),
             "form_state": form_state,
             "preview": preview_data,
@@ -495,7 +496,7 @@ def bulk_edit_apply_route(
             "selected_ids": [],
             "core_fields": BULK_EDITABLE_CORE_FIELDS,
             "custom_defs": custom_defs,
-            "field_meta_json": _build_bulk_field_meta_json(custom_defs),
+            "field_meta": _build_bulk_field_meta(custom_defs),
             "locations": list_active_locations(db),
             "form_state": {
                 "action": "set_field",
@@ -992,7 +993,7 @@ async def update_object_route(
     request: Request,
     object_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_editor),
 ):
     form = await request.form()
     edit_tab = str(form.get("edit_tab") or "").strip()
@@ -1029,6 +1030,12 @@ async def update_object_route(
     for key in list(payload.keys()):
         if key in form:
             payload[key] = form.get(key, "")
+
+    # Recompute sort years when date_display is edited without explicit date_start/date_end inputs
+    if "date_display" in form and "date_start" not in form and "date_end" not in form:
+        if str(form.get("date_display") or "").strip() != (existing.date_display or "").strip():
+            payload["date_start"] = ""
+            payload["date_end"] = ""
 
     if edit_tab == "condition":
         cv_by_fid = {cv.field_id: cv for cv in existing.custom_values}
@@ -1108,7 +1115,7 @@ def update_object_status_route(
     object_id: int,
     status: str = Form(...),
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_editor),
 ):
     try:
         update_object_status_inline(db, object_id=object_id, new_status=status, user=current_user)
@@ -1168,6 +1175,10 @@ def delete_object_route(
         delete_object(db, request.app.state.config, object_id=object_id, user=current_user)
     except LookupError as exc:
         raise HTTPException(status_code=404, detail="Object not found.") from exc
+    except ValueError as exc:
+        qs = urlencode({"err": str(exc)})
+        dest = return_to if return_to.startswith("/") else f"/objects/{object_id}"
+        return RedirectResponse(url=f"{dest}?{qs}", status_code=303)
     dest = return_to if return_to.startswith("/settings/") else "/"
     return RedirectResponse(url=f"{dest}?msg=deleted", status_code=303)
 

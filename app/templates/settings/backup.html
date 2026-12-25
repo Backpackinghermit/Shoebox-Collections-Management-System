@@ -26,6 +26,20 @@
       {% if error_message %}
       <div class="alert alert-error" role="alert" style="margin:0;">{{ error_message }}</div>
       {% endif %}
+      {% if scheduled_backup_error %}
+      <div class="alert alert-error" role="alert" style="margin:0;display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+        <div>
+          <strong>Last automatic backup failed{% if scheduled_backup_error.at %} ({{ scheduled_backup_error.at }}){% endif %}:</strong>
+          {{ scheduled_backup_error.message }}
+          <div style="font-size:13px;margin-top:4px;">Check that the backup destination folder is connected and writable, with enough free disk space.</div>
+        </div>
+        {% if not demo_mode %}
+        <form method="post" action="/settings/backup/dismiss-error" style="margin:0;">
+          <button type="submit" class="btn btn-sm">Dismiss warning</button>
+        </form>
+        {% endif %}
+      </div>
+      {% endif %}
 
       <div class="form-grid-2" style="align-items:start;">
         {# One-Button Backup Card #}

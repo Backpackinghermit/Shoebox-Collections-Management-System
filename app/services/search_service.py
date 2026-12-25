@@ -596,16 +596,21 @@ def _build_date_field_clause(raw_val: str) -> tuple[Any | None, str | None]:
                         and_(CollectionObject.date_end.is_(None), CollectionObject.date_start == y),
                     ),
                 ),
-                func.lower(CollectionObject.date_display).like(f"%{s}%"),
+                func.lower(CollectionObject.date_display).like(f"%{escape_like(s)}%", escape="\\"),
             ),
             s,
         )
-    return func.lower(CollectionObject.date_display).like(f"%{s.lower()}%"), s
+    return func.lower(CollectionObject.date_display).like(f"%{escape_like(s.lower())}%", escape="\\"), s
+
+
+def escape_like(value: str) -> str:
+    """Escape SQL LIKE wildcards (\\, %, _) for literal matching with escape='\\\\'."""
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
 def _like_col(col: Any, pat: str) -> Any:
     """NULL-safe case-insensitive LIKE so `NOT term` never evaluates to SQL NULL."""
-    return func.coalesce(func.lower(col), "").like(pat)
+    return func.coalesce(func.lower(col), "").like(pat, escape="\\")
 
 
 def _singular_variant(term: str) -> str | None:
@@ -633,17 +638,17 @@ def _build_all_fields_term_clause_for(
     add_chip: Callable[[str, str], None],
 ) -> Any:
     low = term_text.lower()
-    pat = f"%{low}%"
+    pat = f"%{escape_like(low)}%"
     cf_match_ids = select(CustomFieldValue.object_id).where(
         or_(
             _like_col(CustomFieldValue.value_text, pat),
-            func.coalesce(cast(CustomFieldValue.value_number, String), "").like(pat),
-            func.coalesce(cast(CustomFieldValue.value_date, String), "").like(pat),
+            func.coalesce(cast(CustomFieldValue.value_number, String), "").like(pat, escape="\\"),
+            func.coalesce(cast(CustomFieldValue.value_date, String), "").like(pat, escape="\\"),
         )
     )
     clauses: list[Any] = [
         _like_col(CollectionObject.accession_number, pat),
-        func.coalesce(cast(CollectionObject.accession_date, String), "").like(pat),
+        func.coalesce(cast(CollectionObject.accession_date, String), "").like(pat, escape="\\"),
         _like_col(CollectionObject.title, pat),
         _like_col(CollectionObject.object_type, pat),
         _like_col(CollectionObject.description, pat),
@@ -676,7 +681,7 @@ def _build_all_fields_term_clause_for(
             if exp.chip_note:
                 add_chip("Vocab", exp.chip_note)
             for c_term in exp.canonical_terms:
-                c_pat = f"%{c_term.lower()}%"
+                c_pat = f"%{escape_like(c_term.lower())}%"
                 clauses.extend(
                     [
                         _like_col(CollectionObject.object_type, c_pat),
@@ -689,7 +694,7 @@ def _build_all_fields_term_clause_for(
                 )
             if exp.linked_custom_field_ids:
                 cf_exp_clauses = [
-                    _like_col(CustomFieldValue.value_text, f"%{c_term.lower()}%")
+                    _like_col(CustomFieldValue.value_text, f"%{escape_like(c_term.lower())}%")
                     for c_term in exp.canonical_terms
                 ]
                 clauses.append(
@@ -765,7 +770,7 @@ def build_object_search(
         if not val:
             return None
         low = val.lower()
-        pat = f"%{low}%"
+        pat = f"%{escape_like(low)}%"
 
         # Explicit field prefix (e.g. `type:quilt`, `location:"vault b"`, `date:1850..1900`)
         target_field = tok.field
@@ -800,8 +805,8 @@ def build_object_search(
                 select(CustomFieldValue.object_id).where(
                     or_(
                         _like_col(CustomFieldValue.value_text, pat),
-                        func.coalesce(cast(CustomFieldValue.value_number, String), "").like(pat),
-                        func.coalesce(cast(CustomFieldValue.value_date, String), "").like(pat),
+                        func.coalesce(cast(CustomFieldValue.value_number, String), "").like(pat, escape="\\"),
+                        func.coalesce(cast(CustomFieldValue.value_date, String), "").like(pat, escape="\\"),
                     )
                 )
             )
@@ -823,14 +828,14 @@ def build_object_search(
             if not tok.quoted and " " not in val:
                 singular = _singular_variant(val)
                 if singular:
-                    field_clauses.append(_like_col(col, f"%{singular.lower()}%"))
+                    field_clauses.append(_like_col(col, f"%{escape_like(singular.lower())}%"))
             if vocab_enabled:
                 exp = expand_vocabulary_term(db, val, target_field=target_field)
                 if exp.canonical_terms:
                     if exp.chip_note:
                         _add_chip("Vocab", exp.chip_note)
                     for c_term in exp.canonical_terms:
-                        field_clauses.append(_like_col(col, f"%{c_term.lower()}%"))
+                        field_clauses.append(_like_col(col, f"%{escape_like(c_term.lower())}%"))
             return field_clauses[0] if len(field_clauses) == 1 else or_(*field_clauses)
 
         return _build_all_fields_term_clause(val, allow_singular=not tok.quoted)

@@ -14,6 +14,7 @@ from app.models import Accession, CollectionObject, User
 from app.modules import get_enabled_modules, is_module_enabled
 from app.security import get_db, require_editor, require_user
 from app.services.audit_service import log_audit_event
+from app.services.search_service import escape_like
 from app.services.object_service import DEFAULT_STATUS_OPTIONS, create_object
 from app.services.setup_service import get_setting, is_setup_completed
 
@@ -86,12 +87,12 @@ def _search_picker_objects(db: Session, *, accession_id: int | None, q: str = ""
         )
     clean_q = (q or "").strip()
     if clean_q:
-        like = f"%{clean_q}%"
+        like = f"%{escape_like(clean_q)}%"
         stmt = stmt.where(
             or_(
-                CollectionObject.accession_number.ilike(like),
-                CollectionObject.title.ilike(like),
-                CollectionObject.maker.ilike(like),
+                CollectionObject.accession_number.ilike(like, escape="\\"),
+                CollectionObject.title.ilike(like, escape="\\"),
+                CollectionObject.maker.ilike(like, escape="\\"),
             )
         )
     stmt = stmt.order_by(CollectionObject.accession_number.asc()).limit(limit)
