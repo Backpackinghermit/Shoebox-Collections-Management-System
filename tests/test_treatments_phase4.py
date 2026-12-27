@@ -127,6 +127,11 @@ def test_full_treatment_proposal_approval_to_final_report_workflow(
     prop_html = client.get(f"/objects/{oid}/treatments/new?type=proposal").text
     assert "TP-HC-2026-201-1" in prop_html
     assert "Custom studio treatment authorization clause." in prop_html
+    assert 'id="cr-photo-picker-modal"' in prop_html
+    assert 'id="cr-open-general-picker"' in prop_html
+    assert 'id="cr-dz"' not in prop_html
+    assert 'id="cr-obj-picker"' not in prop_html
+    assert "+ Photo" in prop_html
     prop_data = _extract_script_json(prop_html, "tr-initial-data")
     assert isinstance(prop_data, dict)
     assert prop_data["include_signatures"] is True
@@ -247,6 +252,14 @@ def test_full_treatment_proposal_approval_to_final_report_workflow(
             "at": None,
             "ann": [],
         },
+        {
+            "id": "p_sec_inline",
+            "image_id": imgs[1]["image_id"],
+            "cap": "Section inline after treatment photo",
+            "lay": "g",
+            "at": rep_data["s"][-1]["id"],
+            "ann": [],
+        },
     ]
 
     # Save as DRAFT first: must NOT change status or clear needs_conservation
@@ -304,6 +317,7 @@ def test_full_treatment_proposal_approval_to_final_report_workflow(
         saved = json.loads(tr.record_data_json or "{}")
         assert saved["p"][0]["lay"] == "o"
         assert saved["p"][0]["ann"][0]["x"] == 1.0  # clamped
+        assert any(p["id"] == "p_sec_inline" and p["at"] == rep_data["s"][-1]["id"] for p in saved["p"])
 
     # Print view, Treatment tab, Documents tab, and full-text search
     tr_print = client.get(f"/objects/{oid}/treatments/{tr_id}/print").text

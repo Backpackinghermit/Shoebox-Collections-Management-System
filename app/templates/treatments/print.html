@@ -114,10 +114,14 @@
     function nums() {
       const m = new Map(), ids = new Set(), detOf = new Map();
       let n = 0;
-      (D.s || []).forEach(s => (s.b || []).forEach(b => {
-        ids.add(b.id);
-        (D.p || []).filter(p => p.at === b.id).forEach(p => m.set(p, ++n));
-      }));
+      (D.s || []).forEach(s => {
+        (s.b || []).forEach(b => {
+          ids.add(b.id);
+          (D.p || []).filter(p => p.at === b.id).forEach(p => m.set(p, ++n));
+        });
+        ids.add(s.id);
+        (D.p || []).filter(p => p.at === s.id).forEach(p => m.set(p, ++n));
+      });
       const rawTray = (D.p || []).filter(p => !(p.at && ids.has(p.at)));
       const trayIds = new Set(rawTray.map(p => p.id));
       rawTray.forEach(p => {
@@ -202,7 +206,7 @@
     let h = `<div class="sheet"><div class="lh">${lhHtml}</div><h1>${esc(D.title || "Treatment Record")}</h1>`;
     (D.s || []).forEach((s, i) => {
       if (i && s.pb) h += `</div><div class="sheet">`;
-      h += `<h2>${esc(s.t)}</h2>` + (s.b || []).map(blk).join("");
+      h += `<h2>${esc(s.t)}</h2>` + (s.b || []).map(blk).join("") + inl(s.id);
     });
 
     if (D.include_signatures) {

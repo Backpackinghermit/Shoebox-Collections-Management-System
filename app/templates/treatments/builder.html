@@ -131,12 +131,35 @@
   .cr-legend-item { display: inline-flex; align-items: center; gap: 4px; }
 
   .cr-plates-section { margin-top: 28px; padding-top: 18px; border-top: 2px solid var(--cr-ac); }
-  .cr-picker-strip { display: flex; gap: 10px; overflow-x: auto; padding: 10px; background: #f5f7f6; border: 1px solid #d5d9d7; border-radius: 8px; margin: 10px 0; }
-  .cr-picker-item { flex: 0 0 118px; border: 1px solid #d5d9d7; border-radius: 6px; padding: 6px; background: #fff; display: flex; flex-direction: column; gap: 5px; }
-  .cr-picker-item img { width: 100%; height: 74px; object-fit: cover; border-radius: 4px; }
-  .cr-picker-cap { font: 11px/1.2 system-ui, sans-serif; color: #4a5450; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .cr-dropzone { border: 2px dashed #b9c3bf; border-radius: 8px; padding: 18px; text-align: center; color: #525d59; cursor: pointer; background: #fbfcfc; font: 13.5px/1.4 system-ui, sans-serif; margin: 10px 0 18px; }
-  .cr-dropzone:hover, .cr-dropzone.on { border-color: var(--cr-ac); background: #eef7f4; color: #1d2321; }
+  .cr-sec-figs { margin: 10px 0 8px; display: flex; flex-direction: column; gap: 12px; }
+  .cr-pick-modal {
+    background: #fff; border-radius: 10px; width: min(860px, 95vw); max-height: 86vh;
+    display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 16px 48px rgba(0,0,0,0.35);
+    font-family: system-ui, -apple-system, sans-serif; color: #1d2321;
+  }
+  .cr-pick-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; border-bottom: 1px solid #d5d9d7; background: #f8faf9; }
+  .cr-pick-body { flex: 1; overflow-y: auto; padding: 16px; }
+  .cr-pick-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(155px, 1fr)); gap: 12px; }
+  .cr-pick-card {
+    position: relative; display: flex; flex-direction: column; gap: 6px;
+    border: 2px solid #d5d9d7; border-radius: 8px; padding: 7px; background: #fff;
+    cursor: pointer; user-select: none; margin: 0;
+  }
+  .cr-pick-card:hover { border-color: #9bb5ac; background: #f8fbfa; }
+  .cr-pick-card.selected { border-color: var(--cr-ac); background: #eef7f4; }
+  .cr-pick-thumb { position: relative; width: 100%; height: 112px; border-radius: 5px; overflow: hidden; background: #f2f4f3; }
+  .cr-pick-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .cr-pick-cb {
+    position: absolute; top: 6px; left: 6px; width: 20px; height: 20px; margin: 0;
+    accent-color: var(--cr-ac); cursor: pointer;
+    box-shadow: 0 1px 4px rgba(0,0,0,0.35); border-radius: 4px;
+  }
+  .cr-pick-used {
+    position: absolute; top: 6px; right: 6px; padding: 1px 6px; border-radius: 999px;
+    background: rgba(29,35,33,0.78); color: #fff; font: 600 10.5px/1.3 system-ui, sans-serif;
+  }
+  .cr-pick-cap { font: 12px/1.3 system-ui, sans-serif; color: #36403c; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cr-pick-foot { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 12px 16px; border-top: 1px solid #d5d9d7; background: #f8faf9; }
 
   .cr-page-divider { display: flex; align-items: center; gap: 10px; margin: 18px 0 10px; font: 600 11.5px/1 system-ui, sans-serif; text-transform: uppercase; letter-spacing: 0.05em; color: var(--cr-ac); }
   .cr-page-divider::after { content: ""; flex: 1; height: 1px; background: #d5d9d7; }
@@ -399,34 +422,37 @@
         </div>
       </section>
 
-      {# Photo Plates Canvas Section #}
-      <section class="cr-plates-section" id="cr-tray" aria-label="Photo plates">
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
-          <h2 style="margin:0;font:600 18px/1.2 Georgia, serif;color:var(--cr-ac);">
-            {% if is_report %}Before / During / After Photo Plates{% else %}Reference Photo Plates{% endif %}
-          </h2>
+      {# General Photos Section #}
+      <section class="cr-plates-section" id="cr-tray" aria-label="Photos">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
+          <h2 style="margin:0;font:600 18px/1.2 Georgia, serif;color:var(--cr-ac);">Photos</h2>
           <div class="cr-ui-font">
-            <button type="button" class="cr-mini-btn" id="cr-add-all-obj-photos">+ Add all object photos</button>
+            <button type="button" class="cr-mini-btn" id="cr-open-general-picker">+ Add photos</button>
           </div>
         </div>
-
-        <div class="cr-ui-font" style="margin-top:8px;">
-          <div style="font-size:12px;font-weight:600;color:#4a5450;">Existing photos on {{ obj.accession_number }} (click to include)</div>
-          <div class="cr-picker-strip" id="cr-obj-picker"></div>
-        </div>
-
-        <div class="cr-dropzone" id="cr-dz" tabindex="0" role="button" aria-label="Upload new photos to object and treatment document">
-          <strong>Drop new photos here</strong> or click to upload directly to this object &amp; document<br>
-          <span style="font-size:12px;color:#5b6662;">Saved straight to disk with thumbnails &amp; previews. Drag any photo onto a field above to place it inline.</span>
-        </div>
-        <input type="file" id="cr-file-input" multiple accept="image/*" aria-label="Choose image files to upload" hidden>
-        <div id="cr-upload-msg" class="cr-ui-font" role="status" style="font-size:12.5px;margin-bottom:8px;color:var(--cr-ac);"></div>
-
         <div id="cr-plates-list"></div>
       </section>
     </div>
   </form>
 </main>
+
+{# Multi-Select Object Photo Picker Modal #}
+<div class="cr-modal-bg" id="cr-photo-picker-modal" role="dialog" aria-modal="true" aria-labelledby="cr-picker-title">
+  <div class="cr-pick-modal">
+    <div class="cr-pick-head">
+      <div>
+        <strong id="cr-picker-title" style="font-size:15px;">Select photos from {{ obj.accession_number }}</strong>
+        <div id="cr-picker-subtitle" style="font-size:12px;color:#5b6662;margin-top:2px;"></div>
+      </div>
+      <button type="button" class="cr-mini-btn" id="cr-picker-close">Close</button>
+    </div>
+    <div class="cr-pick-body" id="cr-picker-body"></div>
+    <div class="cr-pick-foot">
+      <button type="button" class="btn btn-sm" id="cr-picker-cancel">Cancel</button>
+      <button type="button" class="btn btn-primary btn-sm" id="cr-picker-confirm" disabled>Add selected photos</button>
+    </div>
+  </div>
+</div>
 
 {# Non-Destructive SVG Vector Annotation Modal #}
 <div class="cr-modal-bg" id="ann-modal" role="dialog" aria-modal="true" aria-labelledby="ann-modal-title">
@@ -469,7 +495,6 @@
 <script>
 (() => {
   const OBJECT_ID = {{ obj.id }};
-  const UPLOAD_URL = `/objects/${OBJECT_ID}/treatments/upload-photo`;
   const DEF_AC = "#2f7a68";
 
   const $ = s => document.querySelector(s);
@@ -477,7 +502,7 @@
   const uid = p => p + "_" + Math.random().toString(36).slice(2, 10);
 
   let D = JSON.parse($("#tr-initial-data").textContent || "{}");
-  let OBJ_IMGS = JSON.parse($("#tr-initial-object-images").textContent || "[]");
+  const OBJ_IMGS = JSON.parse($("#tr-initial-object-images").textContent || "[]");
   const condReports = JSON.parse($("#tr-cond-reports").textContent || "[]");
   if (!Array.isArray(D.lh)) D.lh = ["", "", "", "", ""];
   while (D.lh.length < 5) D.lh.push("");
@@ -486,9 +511,12 @@
   if (!Array.isArray(D.p)) D.p = [];
 
   const P = id => D.p.find(p => p.id === id);
-  const allBlockOptions = () => {
+  const allAttachOptions = () => {
     const out = [];
-    D.s.forEach(s => s.b.forEach(b => out.push({ id: b.id, label: `${s.t || "Section"} › ${b.l || "Field"}` })));
+    D.s.forEach(s => {
+      out.push({ id: s.id, label: `Section: ${s.t || "Section"}` });
+      s.b.forEach(b => out.push({ id: b.id, label: `${s.t || "Section"} › ${b.l || "Field"}` }));
+    });
     return out;
   };
 
@@ -545,10 +573,14 @@
   function nums() {
     const m = new Map(), ids = new Set(), detOf = new Map();
     let n = 0;
-    D.s.forEach(s => s.b.forEach(b => {
-      ids.add(b.id);
-      D.p.filter(p => p.at === b.id).forEach(p => m.set(p, ++n));
-    }));
+    D.s.forEach(s => {
+      s.b.forEach(b => {
+        ids.add(b.id);
+        D.p.filter(p => p.at === b.id).forEach(p => m.set(p, ++n));
+      });
+      ids.add(s.id);
+      D.p.filter(p => p.at === s.id).forEach(p => m.set(p, ++n));
+    });
     const rawTray = D.p.filter(p => !(p.at && ids.has(p.at)));
     const trayIds = new Set(rawTray.map(p => p.id));
     rawTray.forEach(p => {
@@ -624,32 +656,73 @@
     return `<div class="cr-legend">${notes.map(a => `<span class="cr-legend-item"><span class="cr-badge" style="background:${a.color};margin:0">${esc(a.label)}</span>${esc(a.note)}</span>`).join("")}</div>`;
   }
 
-  function buildObjectPicker() {
-    const includedIds = new Set(D.p.map(p => p.image_id));
-    if (!OBJ_IMGS.length) {
-      $("#cr-obj-picker").innerHTML = `<div style="font-size:12.5px;color:#5b6662;padding:6px;">No photos attached to this object yet. Drop or upload photos below.</div>`;
-      return;
-    }
-    $("#cr-obj-picker").innerHTML = OBJ_IMGS.map(im => {
-      const added = includedIds.has(im.image_id);
-      return `<div class="cr-picker-item">
-        <img src="${esc(im.thumb_url)}" alt="${esc(im.caption || im.filename)}">
-        <div class="cr-picker-cap" title="${esc(im.caption || im.filename)}">${esc(im.caption || im.filename)}</div>
-        <button type="button" class="cr-mini-btn" data-pick-img="${im.image_id}" style="${added ? "background:#e6f4f0;border-color:#9fd0c3;color:#1f5f50;" : ""}">${added ? "✓ Add again" : "+ Add"}</button>
-      </div>`;
-    }).join("");
-  }
-
-  function addObjectImageToReport(imageId) {
+  function addObjectImageToReport(imageId, targetAt = null) {
     const im = OBJ_IMGS.find(x => x.image_id === imageId);
     if (!im) return;
     D.p.push({
       id: uid("p"), image_id: im.image_id,
       preview_url: im.preview_url, full_url: im.full_url, thumb_url: im.thumb_url,
-      w: im.w, h: im.h, cap: im.caption || "", lay: "g", at: null, ann: []
+      w: im.w, h: im.h, cap: im.caption || "", lay: "g", at: targetAt || null, ann: []
     });
-    buildAll();
   }
+
+  // --- Popup Multi-Select Photo Picker Modal ---
+  let pickerTargetAt = null;
+  function updatePickerCount() {
+    const n = $("#cr-picker-body").querySelectorAll(".cr-pick-cb:checked").length;
+    const btn = $("#cr-picker-confirm");
+    btn.disabled = n === 0;
+    btn.textContent = n === 0 ? "Add selected photos" : `Add ${n} photo${n === 1 ? "" : "s"}`;
+  }
+  function openPhotoPicker(targetAt, targetLabel) {
+    pickerTargetAt = targetAt || null;
+    $("#cr-picker-subtitle").textContent = targetAt
+      ? `Selected photos will appear inline under "${targetLabel || "this section"}".`
+      : "Selected photos will be added to the general Photos section at the end of the document.";
+    const includedIds = new Set(D.p.map(p => p.image_id));
+    if (!OBJ_IMGS.length) {
+      $("#cr-picker-body").innerHTML = `<div style="padding:28px 12px;text-align:center;color:#5b6662;font-size:13.5px;line-height:1.5;">
+        No photos have been uploaded to this object yet.<br>
+        Upload photos on the <a href="/objects/${OBJECT_ID}" style="color:var(--cr-ac);font-weight:600;">object record</a> first, then select them here.
+      </div>`;
+    } else {
+      $("#cr-picker-body").innerHTML = `<div class="cr-pick-grid">` + OBJ_IMGS.map(im => {
+        const used = includedIds.has(im.image_id);
+        const cap = im.caption || im.filename;
+        return `<label class="cr-pick-card">
+          <div class="cr-pick-thumb">
+            <img src="${esc(im.thumb_url)}" alt="${esc(cap)}">
+            <input type="checkbox" class="cr-pick-cb" value="${im.image_id}" aria-label="Select ${esc(cap)}">
+            ${used ? `<span class="cr-pick-used">In report</span>` : ""}
+          </div>
+          <div class="cr-pick-cap" title="${esc(cap)}">${esc(cap)}</div>
+        </label>`;
+      }).join("") + `</div>`;
+    }
+    updatePickerCount();
+    $("#cr-photo-picker-modal").classList.add("open");
+  }
+  function closePhotoPicker() {
+    $("#cr-photo-picker-modal").classList.remove("open");
+    pickerTargetAt = null;
+  }
+  $("#cr-picker-body").addEventListener("change", e => {
+    if (!e.target.classList.contains("cr-pick-cb")) return;
+    e.target.closest(".cr-pick-card")?.classList.toggle("selected", e.target.checked);
+    updatePickerCount();
+  });
+  $("#cr-picker-close").onclick = closePhotoPicker;
+  $("#cr-picker-cancel").onclick = closePhotoPicker;
+  $("#cr-picker-confirm").onclick = () => {
+    const chosen = [...$("#cr-picker-body").querySelectorAll(".cr-pick-cb:checked")].map(el => Number(el.value));
+    if (!chosen.length) return;
+    chosen.forEach(imgId => addObjectImageToReport(imgId, pickerTargetAt));
+    closePhotoPicker();
+    buildAll();
+  };
+  $("#cr-photo-picker-modal").onclick = e => {
+    if (e.target.id === "cr-photo-picker-modal") closePhotoPicker();
+  };
 
   function plateCardHTML(p, N, detOf, ids, blockOpts, opts = {}) {
     const figNum = N.get(p) || "";
@@ -657,7 +730,7 @@
     const ac = p.ann?.length || 0;
     const isInline = ids.has(p.at);
     const badgePrefix = lk ? lk.labels.map((lb, i) => `<span class="cr-badge" style="background:${lk.colors[i] || "#d93025"}">${esc(lb)}</span>`).join("") : "";
-    const placeOptions = `<option value="">Photo Plates</option>` + blockOpts.map(o => `<option value="${esc(o.id)}"${p.at === o.id ? " selected" : ""}>Under: ${esc(o.label.slice(0, 34))}</option>`).join("");
+    const placeOptions = `<option value="">Photos section</option>` + blockOpts.map(o => `<option value="${esc(o.id)}"${p.at === o.id ? " selected" : ""}>Under: ${esc(o.label.slice(0, 34))}</option>`).join("");
     const laySelect = isInline ? "" : `<select data-l="${p.id}" aria-label="Layout for figure ${figNum}">
       <option value="g"${p.lay === "g" ? " selected" : ""}>4 per page</option>
       <option value="f"${p.lay === "f" ? " selected" : ""}>Full page</option>
@@ -681,7 +754,7 @@
         ${laySelect}
         <select data-place="${p.id}" aria-label="Placement for figure ${figNum}">${placeOptions}</select>
         <button type="button" class="cr-mini-btn" data-ann="${p.id}">${ac ? `✎ Annotate (${ac})` : "✎ Annotate"}</button>
-        ${isInline ? `<button type="button" class="cr-mini-btn" data-unp="${p.id}">To plates</button>` : ""}
+        ${isInline ? `<button type="button" class="cr-mini-btn" data-unp="${p.id}">To photos</button>` : ""}
         <button type="button" class="cr-mini-btn danger" data-x="${p.id}" aria-label="Remove figure ${figNum} from document" title="Remove from document">✕</button>
       </div>
     </div>`;
@@ -689,9 +762,8 @@
 
   function buildAll() {
     syncSettingsUI();
-    buildObjectPicker();
     const [N, tray, detOf, ids] = nums();
-    const blockOpts = allBlockOptions();
+    const blockOpts = allAttachOptions();
 
     $("#cr-form-sections").innerHTML = D.s.map((s, i) => {
       const blocksHtml = s.b.map((b, j) => {
@@ -722,6 +794,10 @@
           ${inlineHtml}
         </div>`;
       }).join("");
+      const secInlinePhotos = D.p.filter(p => p.at === s.id);
+      const secInlineHtml = secInlinePhotos.length
+        ? `<div class="cr-sec-figs">${secInlinePhotos.map(p => plateCardHTML(p, N, detOf, ids, blockOpts, { inline: true })).join("")}</div>`
+        : "";
       return `<div class="cr-sec" data-sid="${s.id}">
         <div class="cr-sec-head">
           <span class="cr-handle" data-h title="Drag to reorder section">⋮⋮</span>
@@ -730,9 +806,11 @@
           <button type="button" class="cr-mini-btn danger" data-sx="${i}" aria-label="Remove section" title="Remove section">✕</button>
         </div>
         ${blocksHtml}
+        ${secInlineHtml}
         <div class="cr-sec-actions cr-ui-font">
           <button type="button" class="cr-mini-btn" data-add="${i}:line">+ Field</button>
           <button type="button" class="cr-mini-btn" data-add="${i}:area">+ Text box</button>
+          <button type="button" class="cr-mini-btn" data-add-photo-sec="${s.id}">+ Photo</button>
         </div>
       </div>`;
     }).join("") + `<div class="cr-endsec cr-ui-font" id="cr-endsec"><button type="button" class="cr-mini-btn" data-sa="1">+ Add section</button></div>`;
@@ -756,7 +834,7 @@
     flush();
 
     if (!groups.length) {
-      $("#cr-plates-list").innerHTML = `<div class="cr-ui-font" style="color:#5b6662;font-size:13px;padding:10px 0;">No photo plates added yet. Pick existing object photos above or upload new photos.</div>`;
+      $("#cr-plates-list").innerHTML = `<div class="cr-ui-font" style="color:#5b6662;font-size:13px;padding:6px 0;">No general photo plates added yet. Click <strong>+ Add photos</strong> to select photos from this object.</div>`;
     } else {
       $("#cr-plates-list").innerHTML = groups.map((g, gi) => {
         if (g.t === "o") {
@@ -796,12 +874,15 @@
     const b = e.target.closest("button");
     if (!b) return;
     const d = b.dataset;
-    if (b.id === "cr-add-all-obj-photos") {
-      const present = new Set(D.p.map(p => p.image_id));
-      OBJ_IMGS.forEach(im => { if (!present.has(im.image_id)) addObjectImageToReport(im.image_id); });
+    if (b.id === "cr-open-general-picker") {
+      openPhotoPicker(null, "");
       return;
     }
-    if (d.pickImg) { addObjectImageToReport(Number(d.pickImg)); return; }
+    if (d.addPhotoSec) {
+      const sec = D.s.find(x => x.id === d.addPhotoSec);
+      openPhotoPicker(d.addPhotoSec, sec ? sec.t : "this section");
+      return;
+    }
     if (d.add) {
       const [i, t] = d.add.split(":");
       D.s[i].b.push({ id: uid("b"), k: "", l: t === "area" ? "Notes" : "New field", t, v: "" });
@@ -814,7 +895,7 @@
     } else if (d.sx) {
       if (!confirm("Remove this section and its fields?")) return;
       const removed = D.s.splice(+d.sx, 1)[0];
-      if (removed) { const bids = new Set(removed.b.map(x => x.id)); D.p.forEach(p => { if (bids.has(p.at)) p.at = null; }); }
+      if (removed) { const bids = new Set(removed.b.map(x => x.id)); bids.add(removed.id); D.p.forEach(p => { if (bids.has(p.at)) p.at = null; }); }
       buildAll();
     } else if (d.sa) { D.s.push({ id: uid("s"), t: "New section", pb: false, b: [] }); buildAll(); }
     else if (d.x) {
@@ -825,42 +906,11 @@
     else if (d.unp) { const p = P(d.unp); if (p) { p.at = null; buildAll(); } }
   });
 
-  const dz = $("#cr-dz"), fi = $("#cr-file-input"), msgEl = $("#cr-upload-msg");
-  dz.onclick = () => fi.click();
-  dz.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); fi.click(); } };
-  fi.onchange = e => { if (e.target.files?.length) uploadNewPhotos(e.target.files); e.target.value = ""; };
-
-  async function uploadNewPhotos(fileList) {
-    const fd = new FormData();
-    let count = 0;
-    for (const f of fileList) { fd.append("file", f); count++; }
-    if (!count) return;
-    msgEl.style.color = "var(--cr-ac)";
-    msgEl.textContent = `Uploading ${count} photo${count === 1 ? "" : "s"}…`;
-    try {
-      const resp = await fetch(UPLOAD_URL, { method: "POST", body: fd });
-      const data = await resp.json();
-      if (Array.isArray(data.uploaded)) {
-        data.uploaded.forEach(im => {
-          if (!OBJ_IMGS.some(x => x.image_id === im.image_id)) OBJ_IMGS.push(im);
-          D.p.push({ id: uid("p"), image_id: im.image_id, preview_url: im.preview_url, full_url: im.full_url, thumb_url: im.thumb_url, w: im.w, h: im.h, cap: im.caption || "", lay: "g", at: null, ann: [] });
-        });
-      }
-      if (data.errors?.length) { msgEl.style.color = "#b91c1c"; msgEl.textContent = data.errors.join(" · "); }
-      else { msgEl.textContent = `Added ${data.uploaded?.length || 0} photo(s) to this object and document.`; }
-      buildAll();
-    } catch {
-      msgEl.style.color = "#b91c1c";
-      msgEl.textContent = "Upload failed. Check your connection and try again.";
-    }
-  }
-
   let dr = null, lastOver = null;
   const clrDrag = () => {
     dr = null; lastOver = null;
     document.querySelectorAll("[draggable=true]").forEach(x => { x.draggable = false; });
     document.querySelectorAll(".over,.dragging").forEach(x => x.classList.remove("over", "dragging"));
-    dz.classList.remove("on");
   };
   document.addEventListener("dragover", e => e.preventDefault());
   document.addEventListener("drop", e => e.preventDefault());
@@ -881,25 +931,27 @@
   });
   canvas.addEventListener("dragover", e => {
     e.preventDefault();
-    dz.classList.toggle("on", !dr && !!e.target.closest("#cr-dz"));
     if (!dr) return;
-    const t = e.target.closest(dr.k === "p" ? ".cr-plate,.cr-inline-fig,.cr-bk,#cr-tray" : dr.k === "b" ? ".cr-bk,.cr-sec" : ".cr-sec,#cr-endsec");
+    const t = e.target.closest(dr.k === "p" ? ".cr-plate,.cr-inline-fig,.cr-bk,.cr-sec,#cr-tray" : dr.k === "b" ? ".cr-bk,.cr-sec" : ".cr-sec,#cr-endsec");
     if (lastOver !== t) { lastOver?.classList.remove("over"); t?.classList.add("over"); lastOver = t; }
   });
   canvas.addEventListener("drop", e => {
     e.preventDefault();
-    if (!dr) { dz.classList.remove("on"); if (e.dataTransfer.files?.length) uploadNewPhotos(e.dataTransfer.files); return; }
+    if (!dr) return;
     const t = e.target, { k, id } = dr;
-    const ids = new Set(D.s.flatMap(s => s.b.map(b => b.id)));
+    const ids = new Set(D.s.flatMap(s => [s.id, ...s.b.map(b => b.id)]));
     clrDrag();
     if (k === "p") {
       const p = P(id); if (!p) return;
       const ph = t.closest(".cr-plate,.cr-inline-fig");
       const q = ph && ph.dataset.pid !== id ? P(ph.dataset.pid) : null;
       const bk = t.closest(".cr-bk");
+      const sc = t.closest(".cr-sec");
       if (ph && !q) return;
       if (q) { const ti = D.p.indexOf(q); p.at = ids.has(q.at) ? q.at : null; D.p.splice(D.p.indexOf(p), 1); D.p.splice(ti, 0, p); }
-      else if (bk || t.closest("#cr-tray")) { p.at = bk ? bk.dataset.bid : null; D.p.splice(D.p.indexOf(p), 1); D.p.push(p); }
+      else if (bk) { p.at = bk.dataset.bid; D.p.splice(D.p.indexOf(p), 1); D.p.push(p); }
+      else if (sc) { p.at = sc.dataset.sid; D.p.splice(D.p.indexOf(p), 1); D.p.push(p); }
+      else if (t.closest("#cr-tray")) { p.at = null; D.p.splice(D.p.indexOf(p), 1); D.p.push(p); }
       else return;
     } else if (k === "b") {
       const bk = t.closest(".cr-bk"), sc = t.closest(".cr-sec");
@@ -1025,7 +1077,10 @@
     }
   };
   document.addEventListener("keydown", e => {
-    if (e.key === "Escape" && $("#ann-modal").classList.contains("open")) closeAnn();
+    if (e.key === "Escape") {
+      if ($("#ann-modal").classList.contains("open")) closeAnn();
+      else if ($("#cr-photo-picker-modal").classList.contains("open")) closePhotoPicker();
+    }
   });
 
   buildAll();
