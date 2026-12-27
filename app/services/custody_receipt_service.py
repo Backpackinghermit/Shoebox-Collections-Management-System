@@ -1,4 +1,4 @@
-"""Service layer for Drop-Off / Intake and Return / Pick-Up Custody Receipts."""
+"""Service layer for Intake and Return / Pick-Up Custody Receipts."""
 
 from __future__ import annotations
 
@@ -19,11 +19,11 @@ from app.services.setup_service import DEFAULT_STUDIO_ACCENT_COLOR, get_studio_p
 ALLOWED_RECEIPT_TYPES = ("dropoff", "return")
 ALLOWED_RECEIPT_STATUSES = ("draft", "final")
 RECEIPT_TYPE_LABELS: dict[str, str] = {
-    "dropoff": "Drop-off / Intake",
+    "dropoff": "Intake",
     "return": "Return / Pick-up",
 }
 DEFAULT_RECEIPT_TITLES: dict[str, str] = {
-    "dropoff": "Object Drop-Off Receipt",
+    "dropoff": "Object Intake Receipt",
     "return": "Object Return Receipt",
 }
 HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
@@ -31,6 +31,8 @@ HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 
 def _clean_type(raw: str | None) -> str:
     val = (raw or "dropoff").strip().lower()
+    if val == "intake":
+        return "dropoff"
     return val if val in ALLOWED_RECEIPT_TYPES else "dropoff"
 
 
@@ -59,9 +61,9 @@ def suggest_next_receipt_number(
     obj: CollectionObject,
     receipt_type: str,
 ) -> str:
-    """Suggest the next sequential DO/RET receipt number unique on this object."""
+    """Suggest the next sequential IN/RET receipt number unique on this object."""
     rtype = _clean_type(receipt_type)
-    prefix = "RET" if rtype == "return" else "DO"
+    prefix = "RET" if rtype == "return" else "IN"
     existing = set(
         db.execute(
             select(CustodyReceipt.receipt_number).where(
@@ -278,7 +280,7 @@ def save_custody_receipt(
     mark_completed: bool = False,
     user: User,
 ) -> CustodyReceipt:
-    """Create or update a Drop-Off or Return CustodyReceipt and optionally sync object workflow."""
+    """Create or update an Intake or Return CustodyReceipt and optionally sync object workflow."""
     rtype = _clean_type(receipt.receipt_type if receipt is not None else receipt_type)
     clean_status = _clean_status(status)
 
@@ -399,7 +401,7 @@ def save_custody_receipt(
 
     action_label = "Created" if is_new else "Updated"
     draft_note = "draft " if clean_status == "draft" else ""
-    kind_label = "return" if rtype == "return" else "drop-off"
+    kind_label = "return" if rtype == "return" else "intake"
     log_audit_event(
         db,
         user=user,
@@ -421,7 +423,7 @@ def delete_custody_receipt(
 ) -> None:
     """Delete a custody receipt while preserving any attached ObjectDocument files."""
     label = receipt.receipt_number or f"#{receipt.id}"
-    kind_label = "return" if receipt.receipt_type == "return" else "drop-off"
+    kind_label = "return" if receipt.receipt_type == "return" else "intake"
     for doc in list(receipt.documents):
         doc.custody_receipt_id = None
     db.delete(receipt)

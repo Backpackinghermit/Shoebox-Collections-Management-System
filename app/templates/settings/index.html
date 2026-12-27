@@ -31,7 +31,7 @@
         <section aria-labelledby="studio-profile-heading" style="display:flex;flex-direction:column;gap:14px;">
           <div>
             <h2 id="studio-profile-heading" class="detail-section-title" style="font-size:18px;margin:0 0 4px;">Studio profile &amp; document letterhead</h2>
-            <p style="color:var(--text-secondary);font-size:13px;margin:0;">Used automatically on printed condition reports, proposals, drop-off receipts, and return receipts.</p>
+            <p style="color:var(--text-secondary);font-size:13px;margin:0;">Used automatically on printed condition reports, proposals, intake receipts, and return receipts.</p>
           </div>
 
           <div class="form-grid-2">
@@ -85,7 +85,7 @@
           </div>
 
           <div class="form-group" style="margin-bottom:0;">
-            <label for="gen_dropoff_terms">Default drop-off receipt clause</label>
+            <label for="gen_dropoff_terms">Default intake receipt clause</label>
             <textarea id="gen_dropoff_terms" name="default_dropoff_terms" class="form-control" rows="2">{{ studio.default_dropoff_terms if studio else '' }}</textarea>
           </div>
 

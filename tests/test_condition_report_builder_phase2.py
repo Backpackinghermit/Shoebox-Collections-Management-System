@@ -106,6 +106,11 @@ def test_builder_prepopulates_studio_client_object_and_excludes_proposal_and_dro
     assert "New Condition Report" in resp.text
     assert "Treatment Proposal" not in resp.text
     assert "Drop-off PDF" not in resp.text
+    assert 'id="cr-photo-picker-modal"' in resp.text
+    assert 'id="cr-open-general-picker"' in resp.text
+    assert 'id="cr-dz"' not in resp.text
+    assert 'id="cr-obj-picker"' not in resp.text
+    assert "+ Photo" in resp.text
 
     data = _extract_script_json(resp.text, "cr-initial-data")
     assert isinstance(data, dict)
@@ -244,6 +249,14 @@ def test_upload_photo_and_save_annotated_overall_details_report_and_print(
             "ann": [],
         },
         {
+            "id": "p_sec_inline",
+            "image_id": img_detail_id,
+            "cap": "Section inline reference",
+            "lay": "g",
+            "at": "s_custom",
+            "ann": [],
+        },
+        {
             "id": "p_foreign",
             "image_id": other_img_id,
             "cap": "Should be stripped",
@@ -284,7 +297,8 @@ def test_upload_photo_and_save_annotated_overall_details_report_and_print(
         assert rep.status == "final"
         assert rep.reason == "Pre-treatment survey"
         saved_json = json.loads(rep.report_data_json or "{}")
-        assert len(saved_json["p"]) == 3  # foreign image stripped!
+        assert len(saved_json["p"]) == 4  # foreign image stripped; section-inline preserved!
+        assert any(p["id"] == "p_sec_inline" and p["at"] == "s_custom" for p in saved_json["p"])
         ov = next(p for p in saved_json["p"] if p["id"] == "p_ov")
         assert ov["lay"] == "o"  # auto-upgraded to Overall + Details
         assert ov["ann"][0]["x"] == 1.0  # clamped
@@ -311,6 +325,7 @@ def test_upload_photo_and_save_annotated_overall_details_report_and_print(
     cond_html = client.get(f"/objects/{oid}?tab=condition").text
     assert f'id="cr-{rep_id}"' in cond_html
     assert "CR-HC-2026-001-1" in cond_html
+    assert "Update condition summary" not in cond_html
     assert f"/objects/{oid}/condition-reports/{rep_id}/print" in cond_html
 
     docs_html = client.get(f"/objects/{oid}?tab=documents").text

@@ -363,7 +363,7 @@ class CustodyReceipt(Base):
     object_id: Mapped[int] = mapped_column(ForeignKey("objects.id", ondelete="CASCADE"), index=True, nullable=False)
     receipt_type: Mapped[str] = mapped_column(String(20), index=True, nullable=False)
     receipt_number: Mapped[str] = mapped_column(String(80), nullable=False)
-    title: Mapped[str] = mapped_column(String(255), default="Object Drop-Off Receipt", nullable=False)
+    title: Mapped[str] = mapped_column(String(255), default="Object Intake Receipt", nullable=False)
     status: Mapped[str] = mapped_column(String(30), default="final", nullable=False)
     receipt_date: Mapped[date] = mapped_column(Date, index=True, nullable=False)
     receipt_time: Mapped[str | None] = mapped_column(String(40), nullable=True)

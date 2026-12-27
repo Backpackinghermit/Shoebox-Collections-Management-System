@@ -322,6 +322,7 @@ def sanitize_report_data(
 
     # Photos — verify every image_id belongs to THIS object
     valid_image_ids = {im.id for im in obj.images}
+    valid_attach_ids = used_blk_ids | used_sec_ids
     raw_photos = payload.get("p")
     photos: list[dict[str, Any]] = []
     used_photo_ids: set[str] = set()
@@ -347,7 +348,7 @@ def sanitize_report_data(
                 lay = "g"
             at_raw = raw_p.get("at")
             at = str(at_raw).strip()[:40] if at_raw else None
-            if at not in used_blk_ids:
+            if at not in valid_attach_ids:
                 at = None
             cap = str(raw_p.get("cap") or "").strip()[:500]
 

@@ -1,4 +1,4 @@
-"""Drop-Off / Intake Receipt and Return / Pick-Up Receipt router."""
+"""Intake Receipt and Return / Pick-Up Receipt router."""
 
 from __future__ import annotations
 
@@ -94,7 +94,7 @@ def _render_receipt_builder(
 
 
 def _doc_type_for_receipt(receipt_type: str) -> str:
-    return "Return receipt" if receipt_type == "return" else "Drop-off receipt"
+    return "Return receipt" if receipt_type == "return" else "Intake receipt"
 
 
 @router.get("/objects/{object_id}/receipts/new", response_class=HTMLResponse)

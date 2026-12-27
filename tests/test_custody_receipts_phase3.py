@@ -88,9 +88,10 @@ def test_dropoff_receipt_prepopulation_intake_date_sync_attachment_and_print(
 ) -> None:
     _, oid = _setup_studio_and_object(client)
 
-    # Pre-populated builder form
-    new_html = client.get(f"/objects/{oid}/receipts/new?type=dropoff").text
-    assert "DO-HC-2026-101-1" in new_html
+    # Pre-populated builder form (supports both ?type=dropoff and ?type=intake alias)
+    new_html = client.get(f"/objects/{oid}/receipts/new?type=intake").text
+    assert "IN-HC-2026-101-1" in new_html
+    assert "Object Intake Receipt" in new_html
     assert "Harbor Conservation Studio" in new_html
     assert "Custom studio drop-off acknowledgment text." in new_html
     assert "Essex Historical Society" in new_html
@@ -99,13 +100,13 @@ def test_dropoff_receipt_prepopulation_intake_date_sync_attachment_and_print(
     assert "EHS-204" in new_html
     assert "Also received" in new_html
 
-    # Save finalized Drop-Off receipt with set_intake_date=true and signed scan attachment
+    # Save finalized Intake receipt with set_intake_date=true and signed scan attachment
     save_r = client.post(
         f"/objects/{oid}/receipts/new",
         data={
             "receipt_type": "dropoff",
-            "receipt_number": "DO-HC-2026-101-1",
-            "title": "Object Drop-Off Receipt",
+            "receipt_number": "IN-HC-2026-101-1",
+            "title": "Object Intake Receipt",
             "status": "final",
             "after_save": "finish",
             "receipt_date": "2026-12-20",
@@ -137,7 +138,7 @@ def test_dropoff_receipt_prepopulation_intake_date_sync_attachment_and_print(
             "dimensions": "110 x 35 x 42 cm",
             "set_intake_date": "true",
         },
-        files={"attachment": ("signed_dropoff.pdf", b"%PDF-1.4 mock signed scan", "application/pdf")},
+        files={"attachment": ("signed_intake.pdf", b"%PDF-1.4 mock signed scan", "application/pdf")},
         follow_redirects=False,
     )
     assert save_r.status_code == 303
@@ -151,30 +152,33 @@ def test_dropoff_receipt_prepopulation_intake_date_sync_attachment_and_print(
         rec_id = rec.id
         doc = db.execute(select(ObjectDocument).where(ObjectDocument.object_id == oid)).scalar_one()
         assert doc.custody_receipt_id == rec_id
-        assert doc.doc_type == "Drop-off receipt"
+        assert doc.doc_type == "Intake receipt"
 
     # Print / PDF view renders blank ruled handwriting lines when exceptions_notes is blank
     print_resp = client.get(f"/objects/{oid}/receipts/{rec_id}/print")
     assert print_resp.status_code == 200
     assert "Harbor Conservation Studio" in print_resp.text
     assert "#1e5f52" in print_resp.text
-    assert "DO-HC-2026-101-1" in print_resp.text
+    assert "IN-HC-2026-101-1" in print_resp.text
+    assert "Exceptions or notes at intake" in print_resp.text
     assert "Custom birchwood travel crate and foam wedges" in print_resp.text
     assert print_resp.text.count('<div class="rule"></div>') == 3
 
     # Surfaces on both Intake & Return tab and Documents tab
     cust_html = client.get(f"/objects/{oid}?tab=custody").text
     assert f'id="rec-{rec_id}"' in cust_html
-    assert "signed_dropoff" in cust_html or "DO-HC-2026-101-1" in cust_html
+    assert "signed_intake" in cust_html or "IN-HC-2026-101-1" in cust_html
+    assert "+ New intake receipt" in cust_html
 
     docs_html = client.get(f"/objects/{oid}?tab=documents").text
-    assert "DO-HC-2026-101-1" in docs_html
+    assert "IN-HC-2026-101-1" in docs_html
+    assert "Intake receipt" in docs_html
     assert f"/objects/{oid}/receipts/{rec_id}/print" in docs_html
     assert "Receipt:" in docs_html
 
     # Full-text search matches receipt number and accompanying crate notes
     assert "HC-2026-101" in client.get("/?q=birchwood+travel+crate").text
-    assert "HC-2026-101" in client.get("/?q=DO-HC-2026-101-1").text
+    assert "HC-2026-101" in client.get("/?q=IN-HC-2026-101-1").text
 
 
 def test_return_receipt_links_cr_completes_object_protects_undo_and_enforces_viewer_permissions(

@@ -181,7 +181,7 @@
         <p class="tx">{{ ctx.terms_text }}</p>
         {% endif %}
 
-        <h2>{% if is_return %}Exceptions or notes at return (write “None” if none){% else %}Exceptions or notes at drop-off (write “None” if none){% endif %}</h2>
+        <h2>{% if is_return %}Exceptions or notes at return (write “None” if none){% else %}Exceptions or notes at intake (write “None” if none){% endif %}</h2>
         {% if ctx.exceptions_notes %}
         <div class="notes-box">{{ ctx.exceptions_notes }}</div>
         {% else %}

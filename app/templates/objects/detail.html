@@ -565,7 +565,7 @@
 
     <div style="display:flex;gap:10px;flex-wrap:wrap;">
       {% if current_user.role != 'viewer' %}
-      <a href="/objects/{{ obj.id }}/receipts/new?type=dropoff" class="btn btn-primary">+ New drop-off receipt</a>
+      <a href="/objects/{{ obj.id }}/receipts/new?type=dropoff" class="btn btn-primary">+ New intake receipt</a>
       <a href="/objects/{{ obj.id }}/receipts/new?type=return" class="btn">+ New return receipt</a>
       {% endif %}
     </div>
@@ -597,7 +597,7 @@
                 {% if rec.receipt_type == 'return' %}
                 <span class="chip" style="font-size:11px;border-color:#c7d2fe;background:#eef2ff;color:#3730a3;">Return / Pick-up</span>
                 {% else %}
-                <span class="chip" style="font-size:11px;border-color:#a7f3d0;background:#ecfdf5;color:#065f46;">Drop-off / Intake</span>
+                <span class="chip" style="font-size:11px;border-color:#a7f3d0;background:#ecfdf5;color:#065f46;">Intake</span>
                 {% endif %}
               </td>
               <td>
@@ -641,7 +641,7 @@
         </table>
       </div>
       {% else %}
-      <p style="margin:0;font-size:13px;color:var(--text-secondary);">No drop-off or return receipts created yet.</p>
+      <p style="margin:0;font-size:13px;color:var(--text-secondary);">No intake or return receipts created yet.</p>
       {% endif %}
     </div>
 
@@ -680,7 +680,6 @@
       {% if current_user.role != 'viewer' %}
       <a href="/objects/{{ obj.id }}/condition-reports/builder" class="btn btn-primary">+ New condition report</a>
       <button type="button" class="btn" onclick="document.getElementById('add-condition-report-dialog').showModal()">Quick condition log</button>
-      <a href="/objects/{{ obj.id }}?tab=condition&amp;edit=1" class="btn">Update condition summary</a>
       {% endif %}
     </div>
 
@@ -985,7 +984,7 @@
         <p class="detail-section-title" style="margin:0;">Intake &amp; return receipts ({{ custody_receipts|length }})</p>
         {% if current_user.role != 'viewer' %}
         <div style="display:flex;gap:6px;flex-wrap:wrap;">
-          <a href="/objects/{{ obj.id }}/receipts/new?type=dropoff" class="btn btn-sm">+ Drop-off receipt</a>
+          <a href="/objects/{{ obj.id }}/receipts/new?type=dropoff" class="btn btn-sm">+ Intake receipt</a>
           <a href="/objects/{{ obj.id }}/receipts/new?type=return" class="btn btn-sm">+ Return receipt</a>
         </div>
         {% endif %}
@@ -1008,7 +1007,7 @@
                 <a href="/objects/{{ obj.id }}/receipts/{{ rec.id }}/print">{{ rec.receipt_number }}</a>
                 <span style="font-weight:400;color:var(--text-secondary);">— {{ rec.title }}</span>
               </td>
-              <td>{{ "Return receipt" if rec.receipt_type == 'return' else "Drop-off receipt" }}</td>
+              <td>{{ "Return receipt" if rec.receipt_type == 'return' else "Intake receipt" }}</td>
               <td>
                 {% if rec.status == 'draft' %}
                 <span class="chip" style="font-size:11px;border-color:#f59e0b;background:#fef3c7;color:#92400e;">Draft</span>
@@ -1099,7 +1098,7 @@
               <option value="Condition report">Condition report</option>
               <option value="Treatment proposal">Treatment proposal</option>
               <option value="Treatment report">Treatment report</option>
-              <option value="Drop-off receipt">Drop-off receipt</option>
+              <option value="Intake receipt">Intake receipt</option>
               <option value="Return receipt">Return receipt</option>
               <option value="Deed of gift">Deed of gift</option>
               <option value="Correspondence">Correspondence</option>
@@ -1125,7 +1124,7 @@
           <select id="doc_custody_receipt_id" name="custody_receipt_id" class="form-control">
             <option value="">— None —</option>
             {% for rec in custody_receipts %}
-            <option value="{{ rec.id }}">{{ rec.receipt_number }} — {{ "Return" if rec.receipt_type == 'return' else "Drop-off" }} ({{ rec.receipt_date.isoformat() }})</option>
+            <option value="{{ rec.id }}">{{ rec.receipt_number }} — {{ "Return" if rec.receipt_type == 'return' else "Intake" }} ({{ rec.receipt_date.isoformat() }})</option>
             {% endfor %}
           </select>
         </div>
@@ -1177,7 +1176,7 @@
               {% endif %}
               {% if doc.custody_receipt %}
               <div style="font-size:12px;font-weight:400;color:var(--text-secondary);">
-                Receipt: <a href="/objects/{{ obj.id }}?tab=custody#rec-{{ doc.custody_receipt.id }}">{{ doc.custody_receipt.receipt_number }} ({{ "Return" if doc.custody_receipt.receipt_type == 'return' else "Drop-off" }})</a>
+                Receipt: <a href="/objects/{{ obj.id }}?tab=custody#rec-{{ doc.custody_receipt.id }}">{{ doc.custody_receipt.receipt_number }} ({{ "Return" if doc.custody_receipt.receipt_type == 'return' else "Intake" }})</a>
               </div>
               {% endif %}
               {% if doc.treatment_record %}

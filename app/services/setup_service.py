@@ -15,7 +15,7 @@ from app.security import hash_password
 DEFAULT_STUDIO_ACCENT_COLOR = "#2f7a68"
 DEFAULT_DROPOFF_TERMS = (
     "By signing below, both parties confirm that the object described above was received on the date shown, "
-    "and that its condition at drop-off matches the condition noted above, except as recorded below."
+    "and that its condition at intake matches the condition noted above, except as recorded below."
 )
 DEFAULT_RETURN_TERMS = (
     "By signing below, both parties confirm that the object described above was returned on the date shown "

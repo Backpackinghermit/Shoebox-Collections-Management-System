@@ -136,7 +136,7 @@
         {% if not receipt %}
         <div class="rc-type-switch">
           <span style="color:var(--text-secondary);">Type:</span>
-          <a href="/objects/{{ obj.id }}/receipts/new?type=dropoff" class="chip {% if not is_return %}active{% endif %}">Drop-Off / Intake</a>
+          <a href="/objects/{{ obj.id }}/receipts/new?type=dropoff" class="chip {% if not is_return %}active{% endif %}">Intake</a>
           <a href="/objects/{{ obj.id }}/receipts/new?type=return" class="chip {% if is_return %}active{% endif %}">Return / Pick-Up</a>
         </div>
         {% endif %}
@@ -339,7 +339,7 @@
 
       {# 6. Exceptions / Notes #}
       <section class="rc-sec" aria-label="Exceptions or notes">
-        <h2>{% if is_return %}Exceptions or notes at return (write “None” if none){% else %}Exceptions or notes at drop-off (write “None” if none){% endif %}</h2>
+        <h2>{% if is_return %}Exceptions or notes at return (write “None” if none){% else %}Exceptions or notes at intake (write “None” if none){% endif %}</h2>
         <div class="rc-field">
           <label for="rc-exceptions" class="sr-only">Exceptions or notes</label>
           <textarea id="rc-exceptions" name="exceptions_notes" class="rc-input" rows="3" placeholder="Leave blank to print 3 ruled lines for handwritten notes on paper.">{{ ctx.exceptions_notes }}</textarea>
