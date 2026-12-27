@@ -8,7 +8,6 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from app.models import CollectionObject, ObjectImage, RecentObjectView, User
-from app.modules import get_enabled_modules
 from app.security import get_db, require_user
 from app.services.setup_service import get_setting, is_setup_completed
 
@@ -67,8 +66,7 @@ def recent_page(
         "recent/index.html",
         {
             "current_user": current_user,
-            "institution_name": get_setting(db, "institution_name", "Collections"),
-            "enabled_modules": get_enabled_modules(db),
+            "institution_name": get_setting(db, "institution_name", "Shoebox"),
             "active_tab": "recent",
             "recently_edited": recently_edited,
             "recently_viewed": recently_viewed,

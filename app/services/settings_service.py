@@ -14,21 +14,27 @@ from app.config import AppConfig
 from app.models import (
     CustomFieldDefinition,
     CustomFieldValue,
-    FeatureFlag,
     User,
     UserSession,
     Vocabulary,
     utcnow,
 )
-from app.modules import MODULE_PRESETS, MODULE_REGISTRY
 from app.security import hash_password
 from app.services.audit_service import log_audit_event
-from app.services.backup_service import create_backup_to_folder, prune_old_backups
+from app.services.backup_service import prune_old_backups
 from app.services.network_service import ensure_self_signed_cert, parse_allowed_hosts
 from app.services.object_service import get_custom_field_choices, list_custom_field_definitions
-from app.services.setup_service import get_setting, set_setting
+from app.services.setup_service import (
+    DEFAULT_DROPOFF_TERMS,
+    DEFAULT_PROPOSAL_TERMS,
+    DEFAULT_RETURN_TERMS,
+    DEFAULT_STUDIO_ACCENT_COLOR,
+    get_setting,
+    set_setting,
+)
 
 _USERNAME_RE = re.compile(r"^[A-Za-z0-9_.-]{2,80}$")
+_HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 
 
 # ---------------------------------------------------------------------------
@@ -41,6 +47,14 @@ def update_general_and_network_settings(
     config: AppConfig,
     *,
     institution_name: str,
+    studio_address: str = "",
+    studio_phone: str = "",
+    studio_email: str = "",
+    studio_website: str = "",
+    studio_accent_color: str = DEFAULT_STUDIO_ACCENT_COLOR,
+    default_dropoff_terms: str = "",
+    default_return_terms: str = "",
+    default_proposal_terms: str = "",
     lan_enabled: bool,
     port: int,
     preferred_lan_ip: str,
@@ -48,10 +62,14 @@ def update_general_and_network_settings(
     allowed_hosts: str,
     actor: User,
 ) -> dict[str, bool]:
-    """Save institution name and network/HTTPS settings; generate TLS cert on demand when HTTPS is enabled."""
+    """Save studio profile letterhead and network/HTTPS settings; generate TLS cert on demand when HTTPS is enabled."""
     clean_inst = (institution_name or "").strip()[:200]
     if not clean_inst:
-        raise ValueError("Institution name is required.")
+        raise ValueError("Studio / Practice name is required.")
+
+    clean_color = (studio_accent_color or "").strip() or DEFAULT_STUDIO_ACCENT_COLOR
+    if not _HEX_COLOR_RE.fullmatch(clean_color):
+        raise ValueError("Accent color must be a 6-digit hex code like #2f7a68.")
 
     if not (1 <= int(port) <= 65535):
         raise ValueError("Port number must be between 1 and 65535.")
@@ -60,8 +78,20 @@ def update_general_and_network_settings(
     clean_pref_ip = (preferred_lan_ip or "").strip()[:64]
     normalized_hosts = ", ".join(parse_allowed_hosts(allowed_hosts))
 
+    clean_dropoff = (default_dropoff_terms or "").strip() or DEFAULT_DROPOFF_TERMS
+    clean_return = (default_return_terms or "").strip() or DEFAULT_RETURN_TERMS
+    clean_proposal = (default_proposal_terms or "").strip() or DEFAULT_PROPOSAL_TERMS
+
     prev = {
         "institution_name": get_setting(db, "institution_name", ""),
+        "studio_address": get_setting(db, "studio_address", ""),
+        "studio_phone": get_setting(db, "studio_phone", ""),
+        "studio_email": get_setting(db, "studio_email", ""),
+        "studio_website": get_setting(db, "studio_website", ""),
+        "studio_accent_color": get_setting(db, "studio_accent_color", DEFAULT_STUDIO_ACCENT_COLOR),
+        "default_dropoff_terms": get_setting(db, "default_dropoff_terms", DEFAULT_DROPOFF_TERMS),
+        "default_return_terms": get_setting(db, "default_return_terms", DEFAULT_RETURN_TERMS),
+        "default_proposal_terms": get_setting(db, "default_proposal_terms", DEFAULT_PROPOSAL_TERMS),
         "lan_enabled": get_setting(db, "lan_enabled", "false"),
         "bind_host": get_setting(db, "bind_host", "127.0.0.1"),
         "port": get_setting(db, "port", str(config.default_port)),
@@ -72,6 +102,14 @@ def update_general_and_network_settings(
 
     updates = {
         "institution_name": clean_inst,
+        "studio_address": (studio_address or "").strip()[:400],
+        "studio_phone": (studio_phone or "").strip()[:80],
+        "studio_email": (studio_email or "").strip()[:255],
+        "studio_website": (studio_website or "").strip()[:255],
+        "studio_accent_color": clean_color,
+        "default_dropoff_terms": clean_dropoff,
+        "default_return_terms": clean_return,
+        "default_proposal_terms": clean_proposal,
         "lan_enabled": "true" if lan_enabled else "false",
         "bind_host": bind_host,
         "port": str(int(port)),
@@ -497,186 +535,3 @@ def delete_custom_field_definition(
         summary=f"Deleted custom field '{label_snap}' ({val_count} stored value(s) removed)",
     )
     db.commit()
-
-
-# ---------------------------------------------------------------------------
-# 5. Optional Feature Toggles & Advanced Module Erase
-# ---------------------------------------------------------------------------
-
-
-def list_feature_rows_for_settings(db: Session) -> list[dict[str, Any]]:
-    """Return optional module definitions, enabled flags, and live data summaries for Settings -> Features."""
-    enabled_map = MODULE_REGISTRY.enabled_map(db)
-    rows: list[dict[str, Any]] = []
-    for key, mod in MODULE_REGISTRY.modules.items():
-        summary = mod.get_data_summary(db)
-        rows.append(
-            {
-                "key": key,
-                "definition": mod.definition,
-                "enabled": enabled_map.get(key, False),
-                "summary": summary,
-                "erase_phrase": f"ERASE {key.upper()}",
-            }
-        )
-    return rows
-
-
-def toggle_feature_module(
-    db: Session,
-    *,
-    module_key: str,
-    enabled: bool,
-    acknowledge_warnings: bool,
-    actor: User,
-) -> FeatureFlag:
-    """Toggle an optional module's visibility without running migrations or altering stored data."""
-    mod = MODULE_REGISTRY.get(module_key)
-    if mod is None:
-        raise LookupError(f"Unknown feature module '{module_key}'.")
-
-    summary = mod.get_data_summary(db)
-    if not enabled and summary.get("active_warnings", 0) > 0 and not acknowledge_warnings:
-        warn_cnt = summary["active_warnings"]
-        overdue_cnt = summary.get("overdue_count", 0)
-        detail = f" (including {overdue_cnt} overdue)" if overdue_cnt else ""
-        raise ValueError(
-            f"You have {warn_cnt} active loan(s){detail}. Please check the acknowledgment box "
-            f"to confirm turning off {mod.definition.label}."
-        )
-
-    now = utcnow()
-    flag = db.get(FeatureFlag, module_key)
-    prev_state = flag.enabled if flag is not None else mod.definition.default_enabled
-    if flag is None:
-        flag = FeatureFlag(
-            module_key=module_key,
-            enabled=bool(enabled),
-            updated_at=now,
-            updated_by=actor.id,
-        )
-        db.add(flag)
-    else:
-        flag.enabled = bool(enabled)
-        flag.updated_at = now
-        flag.updated_by = actor.id
-
-    state_word = "enabled" if enabled else "disabled (hidden)"
-    log_audit_event(
-        db,
-        user=actor,
-        entity_type="feature_flag",
-        entity_id=module_key,
-        action="toggle",
-        summary=f"Module '{mod.definition.label}' {state_word} by {actor.username}",
-        changes={"enabled": {"old": prev_state, "new": bool(enabled)}},
-    )
-    db.commit()
-    db.refresh(flag)
-    return flag
-
-
-def apply_feature_preset(
-    db: Session,
-    *,
-    preset_key: str,
-    acknowledge_warnings: bool = False,
-    actor: User,
-) -> str:
-    """Apply a named starter preset by updating all optional module visibility flags."""
-    preset = next((p for p in MODULE_PRESETS if p.key == preset_key), None)
-    if preset is None:
-        raise LookupError(f"Unknown feature preset '{preset_key}'.")
-
-    target_on = set(preset.enabled_modules)
-    enabled_map = MODULE_REGISTRY.enabled_map(db)
-    if not acknowledge_warnings:
-        for mod_key, mod in MODULE_REGISTRY.modules.items():
-            if enabled_map.get(mod_key, False) and mod_key not in target_on:
-                summary = mod.get_data_summary(db)
-                if summary.get("active_warnings", 0) > 0:
-                    warn_cnt = summary["active_warnings"]
-                    overdue_cnt = summary.get("overdue_count", 0)
-                    detail = f" (including {overdue_cnt} overdue)" if overdue_cnt else ""
-                    raise ValueError(
-                        f"Preset '{preset.label}' would hide {mod.definition.label}, "
-                        f"which has {warn_cnt} active loan(s){detail}. "
-                        "Confirm the warning to apply this preset anyway."
-                    )
-
-    now = utcnow()
-    for mod_key in MODULE_REGISTRY.modules.keys():
-        flag = db.get(FeatureFlag, mod_key)
-        should_enable = mod_key in target_on
-        if flag is None:
-            db.add(
-                FeatureFlag(
-                    module_key=mod_key,
-                    enabled=should_enable,
-                    updated_at=now,
-                    updated_by=actor.id,
-                )
-            )
-        else:
-            flag.enabled = should_enable
-            flag.updated_at = now
-            flag.updated_by = actor.id
-
-    log_audit_event(
-        db,
-        user=actor,
-        entity_type="feature_flag",
-        entity_id=f"preset:{preset.key}",
-        action="apply_preset",
-        summary=f"Applied feature preset '{preset.label}' by {actor.username}",
-    )
-    db.commit()
-    return preset.label
-
-
-def erase_module_data_with_backup(
-    db: Session,
-    config: AppConfig,
-    *,
-    module_key: str,
-    confirmation_text: str,
-    actor: User,
-) -> dict[str, Any]:
-    """Create an automatic backup first, then permanently erase all records of a single optional module."""
-    mod = MODULE_REGISTRY.get(module_key)
-    if mod is None:
-        raise LookupError(f"Unknown feature module '{module_key}'.")
-
-    expected_phrase = f"ERASE {module_key.upper()}"
-    if (confirmation_text or "").strip() != expected_phrase:
-        raise ValueError(f"Please type '{expected_phrase}' exactly to confirm permanent deletion.")
-
-    # Rule 3: Always make an automatic backup BEFORE erasing module data
-    backup_res = create_backup_to_folder(
-        db,
-        config,
-        user=actor,
-        trigger=f"pre_erase_{module_key}",
-        filename_prefix=f"collections_safety_pre_erase_{module_key}",
-        apply_retention=False,
-        update_auto_timestamp=False,
-    )
-
-    counts = mod.erase_all_data(db, config)
-    log_audit_event(
-        db,
-        user=actor,
-        entity_type="feature_flag",
-        entity_id=module_key,
-        action="erase_module_data",
-        summary=(
-            f"Erased all {mod.definition.label} data ({counts['deleted_records']} record(s)) "
-            f"after automatic backup '{backup_res.filename}'"
-        ),
-    )
-    db.commit()
-    return {
-        "backup_filename": backup_res.filename,
-        "deleted_records": counts["deleted_records"],
-        "unlinked_objects": counts["unlinked_objects"],
-    }

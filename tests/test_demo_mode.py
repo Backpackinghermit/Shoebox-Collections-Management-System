@@ -33,7 +33,6 @@ def test_demo_mode_autoseed_one_click_login_and_lockdowns(tmp_path: Path, monkey
         assert client.post("/settings/backup/restore").status_code == 403
         assert client.post("/settings/general", data={"institution_name": "Hacked"}).status_code == 403
         assert client.post("/profile/password", data={"current_password": "a", "new_password": "b"}).status_code == 403
-        assert client.post("/settings/features/exhibitions/erase", data={"confirm_text": "ERASE"}).status_code == 403
 
         # 1-click login as viewer works and is read-only
         client.post("/logout")

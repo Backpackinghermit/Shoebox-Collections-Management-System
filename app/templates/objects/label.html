@@ -30,6 +30,8 @@
         <img src="/media/{{ primary_image.thumb_path }}" alt="" style="width:140px;height:140px;object-fit:cover;border:1px solid #C9D1C8;border-radius:4px;">
         {% endif %}
         <div style="display:flex;flex-direction:column;gap:8px;font-size:14px;">
+          {% if obj.client %}<div><strong>Client:</strong> {{ obj.client.name }}</div>{% endif %}
+          {% if obj.client_reference %}<div><strong>Client Ref #:</strong> {{ obj.client_reference }}</div>{% endif %}
           {% if obj.medium %}<div><strong>Materials:</strong> {{ obj.medium }}</div>{% endif %}
           {% if obj.dimensions %}<div><strong>Dimensions:</strong> {{ obj.dimensions }}</div>{% endif %}
           {% if obj.current_location %}<div><strong>Location:</strong> {{ obj.current_location.full_path }}</div>{% endif %}

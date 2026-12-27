@@ -9,7 +9,6 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy.orm import Session
 
 from app.models import User, Vocabulary, VocabularyTerm
-from app.modules import get_enabled_modules, is_module_enabled
 from app.security import get_db, require_admin, require_user
 from app.services.media_service import read_upload_bounded
 from app.services.setup_service import get_setting, is_setup_completed
@@ -51,14 +50,6 @@ _FLASH_MESSAGES: dict[str, str] = {
 }
 
 
-def _require_vocabularies_enabled(db: Session) -> None:
-    if not is_module_enabled(db, "vocabularies"):
-        raise HTTPException(
-            status_code=404,
-            detail="Controlled Vocabularies module is not enabled.",
-        )
-
-
 def _redirect_vocab(vocab_id: int | None, *, msg: str = "", err: str = "") -> RedirectResponse:
     params: dict[str, str] = {}
     if vocab_id is not None:
@@ -92,7 +83,6 @@ def vocabularies_page(
 ):
     if not is_setup_completed(db):
         return RedirectResponse(url="/setup", status_code=303)
-    _require_vocabularies_enabled(db)
     ensure_default_vocabularies(db)
 
     vocab_list = list_vocabularies_with_counts(db)
@@ -117,7 +107,6 @@ def vocabularies_page(
             "settings_section": "vocabularies",
             "institution_name": get_setting(db, "institution_name", "Shoebox"),
             "last_backup_label": get_setting(db, "last_backup_at", ""),
-            "enabled_modules": get_enabled_modules(db),
             "vocab_list": vocab_list,
             "selected": selected,
             "selected_meta": selected_meta,
@@ -141,8 +130,6 @@ def suggest_vocabulary_terms(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_user),
 ):
-    if not is_module_enabled(db, "vocabularies"):
-        return {"items": []}
     return {"items": suggest_terms_for_field(db, field_name=field, q=q)}
 
 
@@ -156,7 +143,6 @@ def create_vocabulary_route(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_admin),
 ):
-    _require_vocabularies_enabled(db)
     try:
         vocab = create_vocabulary(
             db,
@@ -182,7 +168,6 @@ def edit_vocabulary_route(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_admin),
 ):
-    _require_vocabularies_enabled(db)
     vocab = db.get(Vocabulary, vocab_id)
     if vocab is None:
         raise HTTPException(status_code=404, detail="Vocabulary not found.")
@@ -207,7 +192,6 @@ def delete_vocabulary_route(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_admin),
 ):
-    _require_vocabularies_enabled(db)
     vocab = db.get(Vocabulary, vocab_id)
     if vocab is None:
         raise HTTPException(status_code=404, detail="Vocabulary not found.")
@@ -226,7 +210,6 @@ def add_term_route(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_admin),
 ):
-    _require_vocabularies_enabled(db)
     vocab = db.get(Vocabulary, vocab_id)
     if vocab is None:
         raise HTTPException(status_code=404, detail="Vocabulary not found.")
@@ -259,7 +242,6 @@ def edit_term_route(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_admin),
 ):
-    _require_vocabularies_enabled(db)
     row = db.get(VocabularyTerm, term_id)
     if row is None or row.vocabulary_id != vocab_id:
         raise HTTPException(status_code=404, detail="Term not found.")
@@ -287,7 +269,6 @@ def delete_term_route(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_admin),
 ):
-    _require_vocabularies_enabled(db)
     row = db.get(VocabularyTerm, term_id)
     if row is None or row.vocabulary_id != vocab_id:
         raise HTTPException(status_code=404, detail="Term not found.")
@@ -302,7 +283,6 @@ async def import_terms_csv_route(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_admin),
 ):
-    _require_vocabularies_enabled(db)
     vocab = db.get(Vocabulary, vocab_id)
     if vocab is None:
         raise HTTPException(status_code=404, detail="Vocabulary not found.")
@@ -321,7 +301,6 @@ def adopt_uncontrolled_value_route(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_admin),
 ):
-    _require_vocabularies_enabled(db)
     vocab = db.get(Vocabulary, vocab_id)
     if vocab is None:
         raise HTTPException(status_code=404, detail="Vocabulary not found.")
@@ -341,7 +320,6 @@ def merge_uncontrolled_value_route(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_admin),
 ):
-    _require_vocabularies_enabled(db)
     vocab = db.get(Vocabulary, vocab_id)
     if vocab is None:
         raise HTTPException(status_code=404, detail="Vocabulary not found.")
@@ -369,7 +347,6 @@ def undo_vocabulary_merge_route(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_admin),
 ):
-    _require_vocabularies_enabled(db)
     vocab = db.get(Vocabulary, vocab_id)
     if vocab is None:
         raise HTTPException(status_code=404, detail="Vocabulary not found.")

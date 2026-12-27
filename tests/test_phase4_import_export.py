@@ -12,10 +12,8 @@ from PIL import Image
 from sqlalchemy import select
 
 from app.models import (
+    Client,
     CollectionObject,
-    Exhibition,
-    ExhibitionObject,
-    FeatureFlag,
     ImportJob,
     ImportMapping,
     ObjectImage,
@@ -258,23 +256,22 @@ def test_dry_run_modes_update_undo_and_csv_xlsx_exports(client: TestClient, app_
     )
     existing_id = int(r.headers["location"].split("/objects/")[1].split("?")[0])
 
-    # Put existing object in an exhibition, then turn Exhibitions OFF to test Rule 6 (full export includes everything)
+    # Link existing object to a Client and verify full export includes Client metadata
     with app_instance.state.session_factory() as db:
-        exh = Exhibition(name="Hidden Basketry Show", status="planned")
-        db.add(exh)
+        cl = Client(name="Whitcomb Collection")
+        db.add(cl)
         db.flush()
-        db.add(ExhibitionObject(exhibition_id=exh.id, object_id=existing_id))
-        flag = db.get(FeatureFlag, "exhibitions")
-        assert flag is not None
-        flag.enabled = False
+        obj_existing = db.get(CollectionObject, existing_id)
+        assert obj_existing is not None
+        obj_existing.client_id = cl.id
         db.commit()
 
     # Upload XLSX with 1 existing record (updated title/medium) and 1 new record
     xlsx_bytes = _make_xlsx_bytes(
         [
             ["Accession #", "Title", "Materials", "Status"],
-            ["1995.004.001", "Updated Woven Basket", "White oak splint", "On view"],
-            ["1995.004.002", "New Birchbark Box", "Birchbark, sweetgrass", "In storage"],
+            ["1995.004.001", "Updated Woven Basket", "White oak splint", "In treatment"],
+            ["1995.004.002", "New Birchbark Box", "Birchbark, sweetgrass", "Intake / Pending"],
         ]
     )
     up = client.post(
@@ -320,22 +317,23 @@ def test_dry_run_modes_update_undo_and_csv_xlsx_exports(client: TestClient, app_
         assert job.created_count == 1 and job.updated_count == 1
         job_id = job.id
 
-    # Test Full CSV export (UTF-8 BOM + includes hidden exhibition membership!) and View XLSX export
+    # Test Full CSV export (UTF-8 BOM + includes Client column!) and View XLSX export
     csv_export = client.get("/settings/export?format=csv&export_scope=full")
     assert csv_export.status_code == 200
     assert csv_export.content.startswith(b"\xef\xbb\xbf")
     csv_text = csv_export.content.decode("utf-8-sig")
+    assert "Client" in csv_text
     assert "Updated Woven Basket" in csv_text
     assert "New Birchbark Box" in csv_text
-    assert "Hidden Basketry Show" in csv_text
+    assert "Whitcomb Collection" in csv_text
 
-    xlsx_export = client.get("/settings/export?format=xlsx&export_scope=view&view=on_view")
+    xlsx_export = client.get("/settings/export?format=xlsx&export_scope=view&view=treatment")
     assert xlsx_export.status_code == 200
     wb = load_workbook(io.BytesIO(xlsx_export.content))
     ws = wb.active
     assert ws is not None
     exported_rows = list(ws.iter_rows(values_only=True))
-    assert len(exported_rows) == 2  # Header + 1 'On view' object (In storage object excluded)
+    assert len(exported_rows) == 2  # Header + 1 'In treatment' object (Intake object excluded)
     assert exported_rows[1][0] == "1995.004.001"
 
     # UNDO IMPORT -> deletes 1995.004.002 and restores 1995.004.001 back to "Original Basket Title" & "Split oak"!

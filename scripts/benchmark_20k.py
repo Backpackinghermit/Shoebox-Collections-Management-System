@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-from datetime import date
 from decimal import Decimal
 from pathlib import Path
 import statistics
@@ -20,13 +19,10 @@ from sqlalchemy.orm import Session
 
 from app.main import create_app
 from app.models import (
+    Client,
     CollectionObject,
     CustomFieldDefinition,
     CustomFieldValue,
-    Exhibition,
-    ExhibitionObject,
-    Loan,
-    LoanObject,
     Location,
     utcnow,
 )
@@ -53,7 +49,7 @@ MATERIALS = (
     "Hammered brass, copper rivets",
     "Black ash splint, sweetgrass",
 )
-STATUSES = ("In storage", "In storage", "In storage", "On view", "Needs conservation", "On loan")
+STATUSES = ("Intake / Pending", "In examination", "Proposal sent", "In treatment", "Ready for pickup", "Completed / Returned")
 REGIONS = ("New England", "Mid-Atlantic", "Great Lakes", "Pacific Northwest", "Appalachia")
 
 
@@ -174,37 +170,20 @@ def seed_large_dataset(
         db.execute(insert(CustomFieldValue), cf_rows)
         db.flush()
 
-    # 5. Add sample exhibition and loan memberships
-    exh = Exhibition(
-        name="Bicentennial Crafts Survey",
-        venue="North Gallery",
-        opens_on=date(2026, 9, 1),
-        closes_on=date(2027, 3, 1),
-        status="current",
+    # 5. Add sample client memberships
+    cl = Client(
+        name="State Folk Art Museum",
+        contact_person="Curatorial Office",
         created_by=admin_user_id,
+        updated_by=admin_user_id,
     )
-    loan = Loan(
-        loan_number="L-2026-900",
-        direction="outgoing",
-        counterparty_name="State Folk Art Museum",
-        start_date=date(2026, 6, 1),
-        end_date=date(2027, 6, 1),
-        status="active",
-        created_by=admin_user_id,
-    )
-    db.add_all([exh, loan])
+    db.add(cl)
     db.flush()
 
     db.execute(
-        insert(ExhibitionObject),
-        [
-            {"exhibition_id": exh.id, "object_id": oid, "sort_order": idx, "prep_status": "done"}
-            for idx, oid in enumerate(all_oids[:60])
-        ],
-    )
-    db.execute(
-        insert(LoanObject),
-        [{"loan_id": loan.id, "object_id": oid} for oid in all_oids[60:85]],
+        CollectionObject.__table__.update()
+        .where(CollectionObject.id.in_(all_oids[:60]))
+        .values(client_id=cl.id)
     )
     db.commit()
 
@@ -249,8 +228,6 @@ def run_benchmark(object_count: int = 20_000, data_dir: Path | None = None) -> l
                 admin_username="admin",
                 admin_display_name="Ada Registrar",
                 admin_password="admin-password-123",
-                enable_exhibitions=True,
-                enable_loans=True,
                 backup_frequency="manual",
             )
             meta = seed_large_dataset(db, object_count=object_count, admin_user_id=admin.id)
@@ -284,7 +261,7 @@ def run_benchmark(object_count: int = 20_000, data_dir: Path | None = None) -> l
                 ("Sort by EAV Custom Field", f"/?sort=cf:{reg_fid}&dir=asc", 600.0),
                 (
                     "Combined header filter (Status + Year range + Location + EAV)",
-                    f"/?f_status=In+storage&f_date_min=1850&f_date_max=1920&f_location_id={loc_id}&f_cf_{reg_fid}=New+England",
+                    f"/?f_status=In+treatment&f_date_min=1850&f_date_max=1920&f_location_id={loc_id}&f_cf_{reg_fid}=New+England",
                     500.0,
                 ),
                 ("Object Detail Page + Prev/Next navigation", f"/objects/{mid_oid}", 300.0),

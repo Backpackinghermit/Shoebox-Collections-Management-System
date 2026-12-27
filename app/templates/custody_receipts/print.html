@@ -1,0 +1,235 @@
+<!doctype html>
+{% set is_return = ctx.receipt_type == 'return' %}
+{% set snap = ctx.snapshot %}
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>{{ ctx.receipt_number }} · {{ snap.object_title or obj.title }} · {{ ctx.title }}</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <link rel="icon" href="/static/img/shoebox-icon.svg" type="image/svg+xml">
+  <style>
+    :root { --ac: {{ snap.ac or '#2f7a68' }}; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #e4e8e6; color: #1d2321; font: 14px/1.4 system-ui, sans-serif; }
+    .no-print {
+      position: sticky; top: 0; z-index: 20;
+      display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+      background: #fff; border-bottom: 1px solid #d5d9d7; padding: 10px 20px;
+      box-shadow: 0 1px 6px rgba(0,0,0,0.08);
+    }
+    .no-print a, .no-print button {
+      font: 500 13px/1.2 system-ui, sans-serif; padding: 7px 12px; border-radius: 6px;
+      border: 1px solid #cbd2cf; background: #fff; color: #1d2321; text-decoration: none; cursor: pointer;
+    }
+    .no-print button.primary { background: var(--ac); border-color: var(--ac); color: #fff; }
+    .draft-tag {
+      background: #fef3c7; color: #92400e; border: 1px solid #f59e0b;
+      border-radius: 999px; font-size: 11.5px; font-weight: 700; padding: 2px 9px; text-transform: uppercase;
+    }
+    #pages { padding: 22px 16px 40px; }
+    .sheet {
+      background: #fff; width: 8.5in; min-height: 11in; padding: .75in;
+      margin: 0 auto; box-shadow: 0 1px 8px rgba(0,0,0,0.18);
+      font: 10.5pt/1.32 Georgia, serif; color: #1d2321;
+    }
+    .lh { text-align: center; font-size: 9.5pt; line-height: 1.3; margin-bottom: 10pt; }
+    .lh b { font-size: 14pt; }
+    .sheet h1 {
+      font: 600 20pt Georgia, serif; margin: 6pt 0 8pt;
+      border-bottom: 1.5pt solid var(--ac); padding-bottom: 3pt; color: #111;
+    }
+    .sheet h2 { font: 600 12.5pt Georgia, serif; margin: 11pt 0 3pt; color: var(--ac); }
+    .sheet table {
+      table-layout: fixed; border-collapse: separate; border-spacing: 6pt 0;
+      width: calc(100% + 12pt); margin: 0 -6pt;
+    }
+    .sheet td { height: 20pt; vertical-align: bottom; border: 0; overflow-wrap: anywhere; padding: 2pt 6pt 1pt 0; }
+    .sheet td.k { width: 1.2in; font-weight: 600; }
+    .sheet td.v { border-bottom: 1px solid #777; }
+    .lb { font-weight: 600; margin: 9pt 0 2pt; }
+    .tx { white-space: pre-line; margin: 8pt 0; }
+    .rule { height: 21pt; border-bottom: 1px solid #777; }
+    .notes-box { border: .5pt solid #ccc; padding: 6pt 8pt; min-height: 52pt; white-space: pre-line; margin-top: 3pt; }
+    .sig { break-inside: avoid; margin-top: 6pt; }
+    @page {
+      size: Letter;
+      margin: .75in;
+      @bottom-center { content: "Page " counter(page) " of " counter(pages); font: 8pt sans-serif; color: #777; }
+    }
+    @media print {
+      body { background: #fff; }
+      .no-print { display: none !important; }
+      #pages { padding: 0; }
+      .sheet { width: auto; min-height: 0; padding: 0; margin: 0; box-shadow: none; }
+      * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    }
+  </style>
+</head>
+<body>
+  <div class="no-print">
+    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+      <a href="/objects/{{ obj.id }}?tab=custody">&larr; Back to {{ obj.accession_number }}</a>
+      <span style="font-weight:600;">{{ ctx.receipt_number }}</span>
+      {% if receipt.status == 'draft' %}
+      <span class="draft-tag">Draft</span>
+      {% endif %}
+      <span style="font-size:12.5px;color:#5b6662;">{{ receipt.receipt_date.isoformat() }}{% if receipt.receipt_time %} · {{ receipt.receipt_time }}{% endif %}</span>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+      {% if current_user.role != 'viewer' %}
+      <a href="/objects/{{ obj.id }}/receipts/{{ receipt.id }}/edit">Edit receipt</a>
+      {% endif %}
+      <button type="button" class="primary" onclick="window.print()">Print / Save as PDF</button>
+    </div>
+  </div>
+
+  <main id="main-content">
+    <div id="pages">
+      <div class="sheet do">
+        <div class="lh">
+          {% set ns = namespace(first=true) %}
+          {% for line in snap.lh %}
+            {% if line and line.strip() %}
+              {% if not ns.first %}<br>{% endif %}
+              {% if ns.first %}<b>{{ line }}</b>{% set ns.first = false %}{% else %}{{ line }}{% endif %}
+            {% endif %}
+          {% endfor %}
+        </div>
+
+        <h1>{{ ctx.title }}</h1>
+
+        <table>
+          <colgroup><col style="width:1.2in"><col><col style="width:1.2in"><col></colgroup>
+          <tr>
+            <td class="k">Receipt no.</td>
+            <td class="v">{{ ctx.receipt_number }}</td>
+            <td class="k">Date / time</td>
+            <td class="v">{{ receipt.receipt_date.strftime('%B %d, %Y') }}{% if ctx.receipt_time %} {{ ctx.receipt_time }}{% endif %}</td>
+          </tr>
+          <tr>
+            <td class="k">Location</td>
+            <td class="v" colspan="3">{{ ctx.location_text }}</td>
+          </tr>
+        </table>
+
+        <h2>Client</h2>
+        <table>
+          <colgroup><col style="width:1.2in"><col><col style="width:1.2in"><col></colgroup>
+          <tr>
+            <td class="k">Client</td>
+            <td class="v">{{ snap.client_name }}</td>
+            <td class="k">Contact</td>
+            <td class="v">{{ snap.contact_person }}</td>
+          </tr>
+          <tr>
+            <td class="k">Email</td>
+            <td class="v">{{ snap.email }}</td>
+            <td class="k">Phone</td>
+            <td class="v">{{ snap.phone }}</td>
+          </tr>
+        </table>
+
+        <h2>Object</h2>
+        <table>
+          <colgroup><col style="width:1.2in"><col><col style="width:1.2in"><col></colgroup>
+          <tr>
+            <td class="k">Title</td>
+            <td class="v" colspan="3">{{ snap.object_title }}</td>
+          </tr>
+          <tr>
+            <td class="k">Artist / maker</td>
+            <td class="v">{{ snap.maker }}</td>
+            <td class="k">ID no.</td>
+            <td class="v">{{ snap.accession_number }}</td>
+          </tr>
+          <tr>
+            <td class="k">Date / period</td>
+            <td class="v">{{ snap.period }}</td>
+            <td class="k">Dimensions</td>
+            <td class="v">{{ snap.dimensions }}</td>
+          </tr>
+          <tr>
+            <td class="k">Materials</td>
+            <td class="v">{{ snap.materials }}</td>
+            <td class="k">Client ref.</td>
+            <td class="v">{{ snap.client_reference }}</td>
+          </tr>
+          <tr>
+            <td class="k">{% if is_return %}Also returned{% else %}Also received{% endif %}</td>
+            <td class="v" colspan="3">{{ ctx.accompanying_items }}</td>
+          </tr>
+        </table>
+
+        <h2>Condition report</h2>
+        <table>
+          <colgroup><col style="width:1.2in"><col><col style="width:1.2in"><col></colgroup>
+          <tr>
+            <td class="k">Report no.</td>
+            <td class="v">{{ snap.report_number }}</td>
+            <td class="k">Report date</td>
+            <td class="v">{{ snap.report_date }}</td>
+          </tr>
+          {% if ctx.condition_summary %}
+          <tr>
+            <td class="k">Summary</td>
+            <td class="v" colspan="3">{{ ctx.condition_summary }}</td>
+          </tr>
+          {% endif %}
+        </table>
+
+        {% if ctx.terms_text %}
+        <p class="tx">{{ ctx.terms_text }}</p>
+        {% endif %}
+
+        <h2>{% if is_return %}Exceptions or notes at return (write “None” if none){% else %}Exceptions or notes at drop-off (write “None” if none){% endif %}</h2>
+        {% if ctx.exceptions_notes %}
+        <div class="notes-box">{{ ctx.exceptions_notes }}</div>
+        {% else %}
+        <div class="rule"></div>
+        <div class="rule"></div>
+        <div class="rule"></div>
+        {% endif %}
+
+        <h2>Signatures</h2>
+        <div class="sig">
+          <p class="lb">Client or authorized representative</p>
+          <table>
+            <colgroup><col style="width:1.2in"><col><col style="width:1.2in"><col></colgroup>
+            <tr>
+              <td class="k">Signature</td>
+              <td class="v"></td>
+              <td class="k">Date</td>
+              <td class="v"></td>
+            </tr>
+            <tr>
+              <td class="k">Printed name</td>
+              <td class="v">{{ ctx.client_printed_name }}</td>
+              <td class="k">Title</td>
+              <td class="v">{{ ctx.client_title }}</td>
+            </tr>
+          </table>
+        </div>
+
+        <div class="sig">
+          <p class="lb">{{ snap.lh[0] or "Conservator" }}</p>
+          <table>
+            <colgroup><col style="width:1.2in"><col><col style="width:1.2in"><col></colgroup>
+            <tr>
+              <td class="k">Signature</td>
+              <td class="v"></td>
+              <td class="k">Date</td>
+              <td class="v"></td>
+            </tr>
+            <tr>
+              <td class="k">Printed name</td>
+              <td class="v">{{ ctx.conservator_printed_name }}</td>
+              <td class="k">Title</td>
+              <td class="v">{{ ctx.conservator_title }}</td>
+            </tr>
+          </table>
+        </div>
+      </div>
+    </div>
+  </main>
+</body>
+</html>

@@ -22,8 +22,7 @@ from fastapi.templating import Jinja2Templates
 from app.config import AppConfig, get_bundle_root, load_config
 from app.database import Base, create_db_engine, create_session_factory
 from app.models import User
-from app.modules import OPTIONAL_MODULES
-from app.routers import accessions, auth, condition_checks, exhibitions, imports, loans, objects, recent, reports, settings, setup, vocabularies
+from app.routers import auth, clients, condition_checks, custody_receipts, imports, objects, recent, reports, settings, setup, treatments, vocabularies
 from app.security import LoginRateLimiter, hash_password, require_user, resolve_session_user
 from app.services.backup_service import _BACKUP_LOCK, BackupScheduler, get_backup_error_state
 from app.services.media_service import SAFE_INLINE_IMAGE_EXTENSIONS, audit_existing_image_files
@@ -102,8 +101,6 @@ def _is_blocked_in_demo_mode(method: str, path: str) -> bool:
         return True
     if method in ("POST", "PUT", "DELETE", "PATCH"):
         if any(path.startswith(p) for p in _DEMO_BLOCKED_PREFIXES):
-            return True
-        if path.startswith("/settings/features/") and path.endswith("/erase"):
             return True
     return False
 
@@ -341,7 +338,6 @@ def create_app(
         directory=str(app_dir / "templates"),
         context_processors=[_inject_global_template_context],
     )
-    templates.env.globals["OPTIONAL_MODULES"] = OPTIONAL_MODULES
     templates.env.globals["demo_mode"] = config.demo_mode
     app.state.templates = templates
     app.mount("/static", StaticFiles(directory=str(app_dir / "static")), name="static")
@@ -382,10 +378,10 @@ def create_app(
     app.include_router(setup.router)
     app.include_router(auth.router)
     app.include_router(objects.router)
-    app.include_router(exhibitions.router)
-    app.include_router(loans.router)
-    app.include_router(accessions.router)
+    app.include_router(clients.router)
     app.include_router(condition_checks.router)
+    app.include_router(custody_receipts.router)
+    app.include_router(treatments.router)
     app.include_router(vocabularies.router)
     app.include_router(recent.router)
     app.include_router(imports.router)

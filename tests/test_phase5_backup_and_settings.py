@@ -14,11 +14,9 @@ from sqlalchemy import select
 
 from app.models import (
     AuditLog,
+    Client,
     CollectionObject,
     CustomFieldDefinition,
-    Exhibition,
-    Loan,
-    LoanDocument,
     Location,
     ObjectDocument,
     ObjectImage,
@@ -83,7 +81,6 @@ def test_non_admin_blocked_from_all_settings_endpoints(client: TestClient, app_i
             "/settings",
             "/settings/users",
             "/settings/fields",
-            "/settings/features",
             "/settings/backup",
             "/settings/backup/download",
             "/settings/import-export",
@@ -91,23 +88,34 @@ def test_non_admin_blocked_from_all_settings_endpoints(client: TestClient, app_i
             assert staff.get(path).status_code == 403
 
         assert staff.post("/settings/general", data={"institution_name": "Hacked"}).status_code == 403
-        assert staff.post("/settings/features/loans/toggle", data={"enabled": "false"}).status_code == 403
         assert staff.post("/settings/backup/run-folder").status_code == 403
 
 
 def test_backup_download_and_restore_roundtrip_with_hidden_modules_and_media(
     client: TestClient, app_instance
 ) -> None:
-    _bootstrap(client, enable_loans=True)
+    _bootstrap(client, enable_loans=False)
 
-    # 1. Create object + image + thumbnail + PDF document
+    # 1. Create a client + linked object + image + thumbnail + PDF document
+    c_resp = client.post(
+        "/clients/new",
+        data={
+            "name": "Coastal Maritime Center",
+            "contact_person": "E. Shore",
+            "email": "shore@coastal.example",
+        },
+    )
+    assert c_resp.status_code == 303
+    cid = int(c_resp.headers["location"].split("/clients/")[1].split("?")[0])
+
     r = client.post(
         "/objects/new",
         data={
             "accession_number": "1924.010.001",
+            "client_id": str(cid),
             "title": "Original Harbor Compass",
             "medium": "Brass, glass",
-            "status": "On loan",
+            "status": "In treatment",
         },
     )
     oid = int(r.headers["location"].split("/objects/")[1].split("?")[0])
@@ -129,42 +137,7 @@ def test_backup_download_and_restore_roundtrip_with_hidden_modules_and_media(
         == 303
     )
 
-    # 2. Create an exhibition and a loan with attached loan paperwork, then HIDE Loans
-    exh_resp = client.post(
-        "/exhibitions/new",
-        data={"name": "Maritime Navigation 2027", "venue": "East Gallery", "start_with": "selected", "selected_ids": str(oid)},
-    )
-    assert exh_resp.status_code == 303
-
-    loan_resp = client.post(
-        "/loans/new",
-        data={
-            "loan_number": "L-2026-019",
-            "direction": "outgoing",
-            "counterparty_name": "Coastal Maritime Center",
-            "status": "returned",
-            "start_with": "selected",
-            "selected_ids": str(oid),
-        },
-    )
-    assert loan_resp.status_code == 303
-    loan_id = int(loan_resp.headers["location"].split("/loans/")[1].split("?")[0])
-
-    assert (
-        client.post(
-            f"/loans/{loan_id}/documents",
-            files={"file": ("agreement.pdf", b"%PDF-1.4 signed loan agreement", "application/pdf")},
-            data={"title": "Signed Loan Agreement"},
-        ).status_code
-        == 303
-    )
-
-    # Hide Loans module BEFORE taking backup (Rule 6: backups include hidden modules)
-    assert (
-        client.post("/settings/features/loans/toggle", data={"enabled": "false"}).status_code == 303
-    )
-
-    # 3. Download one-click backup archive (.zip)
+    # 2. Download one-click backup archive (.zip)
     dl = client.get("/settings/backup/download")
     assert dl.status_code == 200
     assert dl.headers["content-type"] == "application/zip"
@@ -175,11 +148,9 @@ def test_backup_download_and_restore_roundtrip_with_hidden_modules_and_media(
         assert "manifest.json" in names
         assert "collections.db" in names
         manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
-        assert manifest["includes_hidden_modules"] is True
         assert manifest["counts"]["objects"] == 1
-        assert manifest["counts"]["exhibitions"] == 1
-        assert manifest["counts"]["loans"] == 1
-        assert len(manifest["media_files"]) == 4  # image + thumb + object doc + loan doc
+        assert manifest["counts"]["clients"] == 1
+        assert len(manifest["media_files"]) == 3  # image + thumb + object doc
 
     # Footer now shows last backup timestamp instead of "Not yet run"
     bkp_page = client.get("/settings/backup")
@@ -245,25 +216,22 @@ def test_backup_download_and_restore_roundtrip_with_hidden_modules_and_media(
     safety_files = list(app_instance.state.config.backups_dir.glob("collections_safety_pre_restore_*.zip"))
     assert len(safety_files) == 1
 
-    # Verify exact DB and disk media state recovered (including hidden loan & loan document!)
+    # Verify exact DB and disk media state recovered (including Client & linked object!)
     with app_instance.state.session_factory() as db:
         objs = list(db.execute(select(CollectionObject)).scalars().all())
         assert len(objs) == 1
         assert objs[0].title == "Original Harbor Compass"
-        assert objs[0].status == "On loan"
+        assert objs[0].status == "In treatment"
 
         restored_img = db.execute(select(ObjectImage)).scalar_one()
         restored_doc = db.execute(select(ObjectDocument)).scalar_one()
-        restored_loan = db.execute(select(Loan)).scalar_one()
-        restored_loan_doc = db.execute(select(LoanDocument)).scalar_one()
-        restored_exh = db.execute(select(Exhibition)).scalar_one()
+        restored_client = db.execute(select(Client)).scalar_one()
 
-        assert restored_exh.name == "Maritime Navigation 2027"
-        assert restored_loan.loan_number == "L-2026-019"
+        assert restored_client.name == "Coastal Maritime Center"
+        assert objs[0].client_id == restored_client.id
         assert (app_instance.state.config.media_dir / restored_img.file_path).is_file()
         assert (app_instance.state.config.media_dir / restored_img.thumb_path).is_file()
         assert (app_instance.state.config.media_dir / restored_doc.file_path).is_file()
-        assert (app_instance.state.config.media_dir / restored_loan_doc.file_path).is_file()
 
         restore_log = db.execute(
             select(AuditLog).where(AuditLog.entity_type == "backup", AuditLog.action == "restore")
@@ -332,85 +300,6 @@ def test_scheduled_backups_daily_weekly_and_retention_pruning(
     sched = BackupScheduler(sf, cfg, check_interval_seconds=0.2)
     sched.start()
     sched.stop(timeout=2.0)
-
-
-def test_features_toggle_overdue_loan_acknowledgment_audit_and_erase_with_backup(
-    client: TestClient, app_instance
-) -> None:
-    _bootstrap(client, enable_loans=True)
-
-    r = client.post(
-        "/objects/new",
-        data={"accession_number": "1950.002.001", "title": "Silver Tea Service", "status": "On loan"},
-    )
-    oid = int(r.headers["location"].split("/objects/")[1].split("?")[0])
-
-    # Create an active overdue loan (past due date)
-    past_due = "2024-01-15"
-    loan_resp = client.post(
-        "/loans/new",
-        data={
-            "loan_number": "L-2024-001",
-            "direction": "outgoing",
-            "counterparty_name": "County Library",
-            "end_date": past_due,
-            "status": "active",
-            "start_with": "selected",
-            "selected_ids": str(oid),
-        },
-    )
-    assert loan_resp.status_code == 303
-
-    feat_page = client.get("/settings/features")
-    assert feat_page.status_code == 200
-    assert "1 active loan (1 overdue)" in feat_page.text
-    assert "Objects and Recent" in feat_page.text
-
-    # Turning off Loans WITHOUT acknowledgment is blocked when active/overdue loans exist (Rule 4)
-    unacked = client.post("/settings/features/loans/toggle", data={"enabled": "false"})
-    assert "err=" in unacked.headers["location"]
-    assert 'href="/loans"' in client.get("/").text
-
-    # Turning off Loans WITH acknowledgment succeeds, logs audit, hides tab, preserves "On loan" status
-    acked = client.post(
-        "/settings/features/loans/toggle",
-        data={"enabled": "false", "acknowledge_warnings": "true"},
-    )
-    assert acked.headers["location"].endswith("msg=feature_toggled")
-    assert 'href="/loans"' not in client.get("/").text
-
-    with app_instance.state.session_factory() as db:
-        obj = db.get(CollectionObject, oid)
-        assert obj is not None and obj.status == "On loan"
-        assert db.execute(select(Loan)).scalar_one_or_none() is not None
-        toggle_log = db.execute(
-            select(AuditLog).where(
-                AuditLog.entity_type == "feature_flag",
-                AuditLog.entity_id == "loans",
-                AuditLog.action == "toggle",
-            )
-        ).scalars().first()
-        assert toggle_log is not None and "admin" in toggle_log.summary
-
-    # Turn Loans back on -> loan data returns intact
-    client.post("/settings/features/loans/toggle", data={"enabled": "true"})
-    assert "County Library" in client.get("/loans").text
-
-    # Advanced Erase: wrong typed confirmation is rejected
-    bad_erase = client.post("/settings/features/loans/erase", data={"confirmation_text": "erase loans"})
-    assert "err=" in bad_erase.headers["location"]
-
-    # Exact typed confirmation ERASE LOANS creates automatic safety backup first, then erases loan rows
-    ok_erase = client.post("/settings/features/loans/erase", data={"confirmation_text": "ERASE LOANS"})
-    assert ok_erase.headers["location"].endswith("msg=module_erased")
-
-    safety_zips = list(app_instance.state.config.backups_dir.glob("collections_safety_pre_erase_loans_*.zip"))
-    assert len(safety_zips) == 1
-
-    with app_instance.state.session_factory() as db:
-        assert db.execute(select(Loan)).scalars().all() == []
-        obj_after = db.get(CollectionObject, oid)
-        assert obj_after is not None and obj_after.status == "On loan"
 
 
 def test_users_lockout_guards_session_revocation_and_password_reset(

@@ -1,0 +1,21 @@
+{% if picker_objects %}
+<div style="display:flex;flex-direction:column;gap:4px;max-height:260px;overflow-y:auto;">
+  {% for obj in picker_objects %}
+  {% set already = obj.id in existing_oids %}
+  <label style="display:flex;align-items:center;gap:10px;padding:6px 8px;border-bottom:1px solid var(--border-subtle);cursor:{{ 'default' if already else 'pointer' }};opacity:{{ '0.6' if already else '1' }};">
+    <input
+      type="checkbox"
+      name="object_ids"
+      value="{{ obj.id }}"
+      {% if already %}disabled checked{% endif %}
+      style="width:16px;height:16px;accent-color:var(--accent);"
+    >
+    <span class="mono" style="font-size:12px;color:var(--text-secondary);white-space:nowrap;">{{ obj.accession_number }}</span>
+    <span style="font-weight:500;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{{ obj.title }}</span>
+    {% if already %}<span class="chip" style="font-size:11px;">Linked</span>{% endif %}
+  </label>
+  {% endfor %}
+</div>
+{% else %}
+<div style="padding:12px;color:var(--text-secondary);font-size:13px;">No matching objects found.</div>
+{% endif %}

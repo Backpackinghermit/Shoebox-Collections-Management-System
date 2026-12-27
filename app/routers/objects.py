@@ -11,8 +11,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
-from app.models import CollectionObject, ConditionReport, ObjectDocument, ObjectImage, ObjectList, User
-from app.modules import MODULE_REGISTRY, get_enabled_modules, is_module_enabled
+from app.models import CollectionObject, ConditionReport, CustodyReceipt, ObjectDocument, ObjectImage, ObjectList, TreatmentRecord, User
 from app.security import get_db, get_optional_user, require_admin, require_editor, require_user
 from app.services.audit_service import list_entity_audit_logs, log_audit_event
 from app.services.bulk_edit_service import (
@@ -22,6 +21,7 @@ from app.services.bulk_edit_service import (
     preview_bulk_edit,
     undo_bulk_edit,
 )
+from app.services.client_service import get_or_create_client_by_name, list_all_clients
 from app.services.location_service import (
     create_location,
     list_active_locations,
@@ -41,13 +41,13 @@ from app.services.media_service import (
     update_image_caption,
 )
 from app.services.object_service import (
+    COMPLETED_STATUS,
     DEFAULT_CONDITION_OPTIONS,
     DEFAULT_STATUS_OPTIONS,
     OptimisticLockError,
     add_objects_to_general_list,
     create_custom_field_definition,
     create_object,
-    deaccession_object,
     delete_general_list,
     delete_object,
     format_custom_field_value,
@@ -69,9 +69,10 @@ from app.services.vocabulary_service import get_object_field_datalist_terms
 router = APIRouter()
 
 ALL_CORE_TABLE_COLUMNS: list[tuple[str, str]] = [
-    ("accession_number", "Accession #"),
+    ("accession_number", "Object / Job #"),
     ("title", "Title"),
-    ("accession_date", "Accession date"),
+    ("client", "Client"),
+    ("accession_date", "Intake date"),
     ("object_type", "Object type"),
     ("maker", "Maker / Culture"),
     ("date", "Date"),
@@ -83,7 +84,7 @@ ALL_CORE_TABLE_COLUMNS: list[tuple[str, str]] = [
 DEFAULT_CORE_TABLE_COLUMNS: list[str] = [
     "accession_number",
     "title",
-    "maker",
+    "client",
     "date",
     "medium",
     "location",
@@ -119,7 +120,6 @@ FLASH_MESSAGES: dict[str, str] = {
     "created": "Object created.",
     "saved": "Changes saved.",
     "deleted": "Object permanently deleted.",
-    "deaccessioned": "Object marked as Deaccessioned and moved out of the active collection list.",
     "moved": "Object location updated.",
     "image_added": "Image uploaded and thumbnail generated.",
     "images_added": "Images uploaded and thumbnails generated.",
@@ -127,6 +127,13 @@ FLASH_MESSAGES: dict[str, str] = {
     "image_deleted": "Image removed.",
     "doc_added": "Document attached.",
     "doc_deleted": "Document removed.",
+    "receipt_saved": "Custody receipt saved.",
+    "receipt_deleted": "Custody receipt deleted.",
+    "treatment_saved": "Treatment record saved.",
+    "treatment_approved": "Treatment proposal marked approved — object moved to In treatment.",
+    "treatment_deleted": "Treatment record deleted.",
+    "report_deleted": "Condition report deleted.",
+    "draft_saved": "Condition report draft saved.",
     "field_added": "Custom field added.",
     "list_added": "Added selection to list.",
     "view_created": "New list created.",
@@ -159,8 +166,7 @@ def _parse_optional_int(raw: str | None) -> int | None:
 def _base_context(db: Session, current_user: User, active_tab: str = "objects") -> dict[str, Any]:
     return {
         "current_user": current_user,
-        "institution_name": get_setting(db, "institution_name", "Collections"),
-        "enabled_modules": get_enabled_modules(db),
+        "institution_name": get_setting(db, "institution_name", "Shoebox"),
         "active_tab": active_tab,
         "last_backup_label": get_setting(db, "last_backup_at", "Not yet run"),
     }
@@ -175,34 +181,34 @@ def _extract_custom_inputs(form_data: Any, defs: list[Any]) -> dict[int, str]:
     return custom_inputs
 
 
-@router.get("/", response_class=HTMLResponse)
-def all_objects_page(
+def _render_objects_table_page(
+    *,
     request: Request,
-    q: str = "",
-    scope: str = "all",
-    view: str = "all",
-    sort: str = "accession_number",
-    dir: str = "asc",
-    f_accession: str = "",
-    f_title: str = "",
-    f_maker: str = "",
-    f_date_min: str = "",
-    f_date_max: str = "",
-    f_medium: str = "",
-    f_location_id: str = "",
-    f_status: str = "",
-    page: int = 1,
-    per_page: int = 100,
-    msg: str = "",
-    db: Session = Depends(get_db),
-    current_user: User | None = Depends(get_optional_user),
-):
-    if not is_setup_completed(db):
-        return RedirectResponse(url="/setup", status_code=303)
-    if current_user is None:
-        return RedirectResponse(url="/login", status_code=303)
+    db: Session,
+    current_user: User,
+    bucket: str,
+    q: str,
+    scope: str,
+    view: str,
+    sort: str,
+    dir: str,
+    f_accession: str,
+    f_title: str,
+    f_maker: str,
+    f_date_min: str,
+    f_date_max: str,
+    f_medium: str,
+    f_location_id: str,
+    f_client_id: str,
+    f_status: str,
+    page: int,
+    per_page: int,
+    msg: str,
+) -> HTMLResponse:
+    is_completed = bucket == "completed"
+    base_path = "/completed" if is_completed else "/"
+    active_tab = "completed" if is_completed else "objects"
 
-    enabled_modules = get_enabled_modules(db)
     all_custom_defs = list_custom_field_definitions(db)
     visible_core_cols, table_custom_defs = _get_user_visible_columns(db, current_user, all_custom_defs)
     safe_per_page = 200 if int(per_page) >= 200 else 100
@@ -216,6 +222,7 @@ def all_objects_page(
     date_min_int = _parse_optional_int(f_date_min)
     date_max_int = _parse_optional_int(f_date_max)
     loc_id_int = _parse_optional_int(f_location_id)
+    client_id_int = _parse_optional_int(f_client_id)
     sort_dir = "desc" if dir == "desc" else "asc"
 
     result = query_objects(
@@ -223,6 +230,7 @@ def all_objects_page(
         q=q,
         scope=scope,
         view=view,
+        bucket=bucket,
         sort=sort,
         direction=sort_dir,
         f_accession=f_accession,
@@ -232,15 +240,16 @@ def all_objects_page(
         f_date_max=date_max_int,
         f_medium=f_medium,
         f_location_id=loc_id_int,
+        f_client_id=client_id_int,
         f_status=f_status,
         f_cf=f_cf,
-        enabled_modules=enabled_modules,
         table_custom_defs=table_custom_defs,
         page=page,
         per_page=safe_per_page,
     )
 
     locations = list_active_locations(db)
+    clients = list_all_clients(db)
     active_filters = {
         "f_accession": f_accession.strip(),
         "f_title": f_title.strip(),
@@ -249,6 +258,7 @@ def all_objects_page(
         "f_date_max": str(date_max_int) if date_max_int is not None else "",
         "f_medium": f_medium.strip(),
         "f_location_id": str(loc_id_int) if loc_id_int is not None else "",
+        "f_client_id": str(client_id_int) if client_id_int is not None else "",
         "f_status": f_status.strip(),
     }
     has_column_filters = any(bool(v) for v in active_filters.values()) or bool(f_cf)
@@ -268,7 +278,7 @@ def all_objects_page(
         params.update(overrides)
         cleaned = {k: v for k, v in params.items() if v not in (None, "", 1 if k == "page" else None)}
         qs = urlencode(cleaned)
-        return f"/?{qs}" if qs else "/"
+        return f"{base_path}?{qs}" if qs else base_path
 
     active_custom_list: ObjectList | None = None
     if view.startswith("list:"):
@@ -277,9 +287,10 @@ def all_objects_page(
             active_custom_list = db.get(ObjectList, lid)
 
     ctx = {
-        **_base_context(db, current_user, active_tab="objects"),
-        "enabled_modules": enabled_modules,
-        "module_targets": MODULE_REGISTRY.list_enabled_targets(db),
+        **_base_context(db, current_user, active_tab=active_tab),
+        "is_completed_view": is_completed,
+        "list_base_path": base_path,
+        "completed_status": COMPLETED_STATUS,
         "active_custom_list": active_custom_list,
         "search_query": q,
         "search_scope": scope,
@@ -297,6 +308,7 @@ def all_objects_page(
         "per_page": safe_per_page,
         "result": result,
         "locations": locations,
+        "clients": clients,
         "status_options": DEFAULT_STATUS_OPTIONS,
         "flash_message": FLASH_MESSAGES.get(msg, ""),
         "build_url": build_url,
@@ -313,6 +325,112 @@ def all_objects_page(
         request,
         "objects/index.html",
         ctx,
+    )
+
+
+@router.get("/", response_class=HTMLResponse)
+def all_objects_page(
+    request: Request,
+    q: str = "",
+    scope: str = "all",
+    view: str = "all",
+    sort: str = "accession_number",
+    dir: str = "asc",
+    f_accession: str = "",
+    f_title: str = "",
+    f_maker: str = "",
+    f_date_min: str = "",
+    f_date_max: str = "",
+    f_medium: str = "",
+    f_location_id: str = "",
+    f_client_id: str = "",
+    f_status: str = "",
+    page: int = 1,
+    per_page: int = 100,
+    msg: str = "",
+    db: Session = Depends(get_db),
+    current_user: User | None = Depends(get_optional_user),
+):
+    if not is_setup_completed(db):
+        return RedirectResponse(url="/setup", status_code=303)
+    if current_user is None:
+        return RedirectResponse(url="/login", status_code=303)
+
+    return _render_objects_table_page(
+        request=request,
+        db=db,
+        current_user=current_user,
+        bucket="active",
+        q=q,
+        scope=scope,
+        view=view,
+        sort=sort,
+        dir=dir,
+        f_accession=f_accession,
+        f_title=f_title,
+        f_maker=f_maker,
+        f_date_min=f_date_min,
+        f_date_max=f_date_max,
+        f_medium=f_medium,
+        f_location_id=f_location_id,
+        f_client_id=f_client_id,
+        f_status=f_status,
+        page=page,
+        per_page=per_page,
+        msg=msg,
+    )
+
+
+@router.get("/completed", response_class=HTMLResponse)
+def completed_objects_page(
+    request: Request,
+    q: str = "",
+    scope: str = "all",
+    view: str = "all",
+    sort: str = "accession_number",
+    dir: str = "asc",
+    f_accession: str = "",
+    f_title: str = "",
+    f_maker: str = "",
+    f_date_min: str = "",
+    f_date_max: str = "",
+    f_medium: str = "",
+    f_location_id: str = "",
+    f_client_id: str = "",
+    f_status: str = "",
+    page: int = 1,
+    per_page: int = 100,
+    msg: str = "",
+    db: Session = Depends(get_db),
+    current_user: User | None = Depends(get_optional_user),
+):
+    if not is_setup_completed(db):
+        return RedirectResponse(url="/setup", status_code=303)
+    if current_user is None:
+        return RedirectResponse(url="/login", status_code=303)
+
+    return _render_objects_table_page(
+        request=request,
+        db=db,
+        current_user=current_user,
+        bucket="completed",
+        q=q,
+        scope=scope,
+        view=view,
+        sort=sort,
+        dir=dir,
+        f_accession=f_accession,
+        f_title=f_title,
+        f_maker=f_maker,
+        f_date_min=f_date_min,
+        f_date_max=f_date_max,
+        f_medium=f_medium,
+        f_location_id=f_location_id,
+        f_client_id=f_client_id,
+        f_status=f_status,
+        page=page,
+        per_page=per_page,
+        msg=msg,
     )
 
 
@@ -609,7 +727,6 @@ def create_new_view(
             selected_ids_raw=selected_ids,
             search_q=search_q,
             search_scope=search_scope,
-            enabled_modules=get_enabled_modules(db),
         )
         if init_ids:
             add_objects_to_general_list(db, object_ids=init_ids, list_id=lst.id, user=current_user)
@@ -676,23 +793,10 @@ async def add_objects_to_list_route(
     new_list_name = str(form.get("new_list_name") or "").strip()
     return_to = _safe_local_path(str(form.get("return_to") or "/"), "/")
 
-    # Dispatch through unified MODULE_REGISTRY when targeting an enabled module (e.g. exhibitions:1 or loans:2)
-    if not new_list_name and ":" in target_ref:
-        prefix, raw_tid = target_ref.split(":", 1)
-        tid = _parse_optional_int(raw_tid)
-        if prefix == "list" and tid is not None:
+    if not new_list_name and target_ref.startswith("list:"):
+        tid = _parse_optional_int(target_ref.split(":", 1)[1])
+        if tid is not None:
             list_id = tid
-        elif tid is not None and is_module_enabled(db, prefix):
-            mod = MODULE_REGISTRY.get(prefix)
-            if mod is not None:
-                try:
-                    mod_url, _ = mod.add_objects(db, target_id=tid, object_ids=obj_ids, user=current_user)
-                    if return_to == "/":
-                        return RedirectResponse(url=mod_url, status_code=303)
-                    sep = "&" if "?" in return_to else "?"
-                    return RedirectResponse(url=f"{return_to}{sep}msg=list_added", status_code=303)
-                except ValueError:
-                    return RedirectResponse(url=return_to, status_code=303)
 
     try:
         target_list, _ = add_objects_to_general_list(
@@ -714,6 +818,7 @@ async def add_objects_to_list_route(
 @router.get("/objects/new", response_class=HTMLResponse)
 def new_object_page(
     request: Request,
+    client_id: int | None = None,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_editor),
 ):
@@ -722,11 +827,7 @@ def new_object_page(
 
     custom_defs = list_custom_field_definitions(db)
     base_ctx = _base_context(db, current_user)
-    vocab_datalists = (
-        get_object_field_datalist_terms(db)
-        if base_ctx["enabled_modules"].get("vocabularies")
-        else {}
-    )
+    vocab_datalists = get_object_field_datalist_terms(db)
     return request.app.state.templates.TemplateResponse(
         request,
         "objects/new.html",
@@ -734,11 +835,15 @@ def new_object_page(
             **base_ctx,
             "vocab_datalists": vocab_datalists,
             "locations": list_active_locations(db),
+            "clients": list_all_clients(db),
             "status_options": DEFAULT_STATUS_OPTIONS,
             "condition_options": DEFAULT_CONDITION_OPTIONS,
             "custom_defs": custom_defs,
             "custom_choices": {d.id: get_custom_field_choices(d) for d in custom_defs},
-            "form_data": {"status": "In storage"},
+            "form_data": {
+                "status": "Intake / Pending",
+                "client_id": str(client_id) if client_id else "",
+            },
             "custom_values": {},
             "form_error": None,
         },
@@ -754,9 +859,13 @@ async def create_object_route(
     form = await request.form()
     custom_defs = list_custom_field_definitions(db)
     custom_inputs = _extract_custom_inputs(form, custom_defs)
+    new_client_name = str(form.get("new_client_name") or "").strip()
+    client_id_val = str(form.get("client_id") or "").strip()
     payload = {
         "accession_number": form.get("accession_number", ""),
         "accession_date": form.get("accession_date", ""),
+        "client_id": client_id_val,
+        "client_reference": form.get("client_reference", ""),
         "title": form.get("title", ""),
         "object_type": form.get("object_type", ""),
         "description": form.get("description", ""),
@@ -772,11 +881,16 @@ async def create_object_route(
         "credit_line": form.get("credit_line", ""),
         "keywords": form.get("keywords", ""),
         "notes": form.get("notes", ""),
-        "status": form.get("status", "In storage"),
+        "status": form.get("status", "Intake / Pending"),
         "current_location_id": form.get("current_location_id", ""),
     }
 
     try:
+        if new_client_name:
+            created_client = get_or_create_client_by_name(
+                db, name=new_client_name, user=current_user, auto_commit=False
+            )
+            payload["client_id"] = str(created_client.id)
         obj = create_object(
             db,
             data=payload,
@@ -784,12 +898,9 @@ async def create_object_route(
             user=current_user,
         )
     except ValueError as exc:
+        db.rollback()
         base_ctx = _base_context(db, current_user)
-        vocab_datalists = (
-            get_object_field_datalist_terms(db)
-            if base_ctx["enabled_modules"].get("vocabularies")
-            else {}
-        )
+        vocab_datalists = get_object_field_datalist_terms(db)
         return request.app.state.templates.TemplateResponse(
             request,
             "objects/new.html",
@@ -797,11 +908,12 @@ async def create_object_route(
                 **base_ctx,
                 "vocab_datalists": vocab_datalists,
                 "locations": list_active_locations(db),
+                "clients": list_all_clients(db),
                 "status_options": DEFAULT_STATUS_OPTIONS,
                 "condition_options": DEFAULT_CONDITION_OPTIONS,
                 "custom_defs": custom_defs,
                 "custom_choices": {d.id: get_custom_field_choices(d) for d in custom_defs},
-                "form_data": payload,
+                "form_data": {**payload, "new_client_name": new_client_name},
                 "custom_values": custom_inputs,
                 "form_error": str(exc),
             },
@@ -858,14 +970,7 @@ def _render_object_detail(
     draft_custom: dict[int, str] | None = None,
     status_code: int = 200,
 ) -> HTMLResponse:
-    enabled_modules = get_enabled_modules(db)
-    allowed_tabs = {"overview", "condition", "locations", "documents", "history"}
-    if current_user.role == "admin":
-        allowed_tabs.add("advanced")
-    if enabled_modules.get("loans"):
-        allowed_tabs.add("loans")
-    if enabled_modules.get("exhibitions"):
-        allowed_tabs.add("exhibitions")
+    allowed_tabs = {"overview", "custody", "condition", "treatment", "locations", "documents", "history"}
     if subtab not in allowed_tabs:
         subtab = "overview"
 
@@ -882,7 +987,7 @@ def _render_object_detail(
     stored_custom_map = {d.id: format_custom_field_value(d, cv_by_fid.get(d.id)) for d in custom_defs}
 
     prev_id, next_id = get_adjacent_object_ids(db, obj)
-    memberships = get_object_memberships(db, obj.id, enabled_modules)
+    memberships = get_object_memberships(db, obj.id)
     all_lists = list(db.execute(select(ObjectList).order_by(ObjectList.name.asc())).scalars().all())
 
     keywords_list = [k.strip() for k in (obj.keywords or "").split(",") if k.strip()]
@@ -895,22 +1000,22 @@ def _render_object_detail(
     next_suffix = chr(ord("a") + len(parts_sorted)) if len(parts_sorted) < 26 else str(len(parts_sorted) + 1)
     suggested_part_number = f"{obj.accession_number}{next_suffix}"
     cond_reports = sorted(obj.condition_reports, key=lambda r: (r.checked_date, r.id), reverse=True)
+    custody_receipts = sorted(obj.custody_receipts, key=lambda r: (r.receipt_date, r.id), reverse=True)
+    treatment_records = sorted(obj.treatment_records, key=lambda t: (t.record_date, t.id), reverse=True)
 
     return request.app.state.templates.TemplateResponse(
         request,
         "objects/detail.html",
         {
             **_base_context(db, current_user),
-            "enabled_modules": enabled_modules,
-            "vocab_datalists": (
-                get_object_field_datalist_terms(db)
-                if enabled_modules.get("vocabularies")
-                else {}
-            ),
+            "completed_status": COMPLETED_STATUS,
+            "vocab_datalists": get_object_field_datalist_terms(db),
             "obj": obj,
             "parts": parts_sorted,
             "suggested_part_number": suggested_part_number,
             "condition_reports": cond_reports,
+            "custody_receipts": custody_receipts,
+            "treatment_records": treatment_records,
             "subtab": subtab,
             "edit_mode": edit_mode,
             "images": images,
@@ -922,14 +1027,13 @@ def _render_object_detail(
             "form_data": draft_data,
             "draft_custom": draft_custom,
             "locations": list_active_locations(db),
+            "clients": list_all_clients(db),
             "location_history": list_object_location_history(db, obj.id),
             "audit_logs": list_entity_audit_logs(
                 db, entity_type="object", entity_id=obj.id, since=obj.created_at
             ),
             "memberships": memberships,
             "all_lists": [lst for lst in all_lists if lst.list_type != "saved_view"],
-            "module_targets": MODULE_REGISTRY.list_enabled_targets(db),
-            "registered_modules": MODULE_REGISTRY.enabled_modules(db),
             "prev_id": prev_id,
             "next_id": next_id,
             "keywords_list": keywords_list,
@@ -951,12 +1055,19 @@ def _load_object_or_404(db: Session, object_id: int) -> CollectionObject:
         select(CollectionObject)
         .options(
             selectinload(CollectionObject.current_location),
+            selectinload(CollectionObject.client),
             selectinload(CollectionObject.parent_object),
             selectinload(CollectionObject.parts),
-            selectinload(CollectionObject.accession),
             selectinload(CollectionObject.condition_reports).selectinload(ConditionReport.documents),
+            selectinload(CollectionObject.custody_receipts).selectinload(CustodyReceipt.documents),
+            selectinload(CollectionObject.custody_receipts).selectinload(CustodyReceipt.condition_report),
+            selectinload(CollectionObject.treatment_records).selectinload(TreatmentRecord.documents),
+            selectinload(CollectionObject.treatment_records).selectinload(TreatmentRecord.condition_report),
+            selectinload(CollectionObject.treatment_records).selectinload(TreatmentRecord.source_proposal),
             selectinload(CollectionObject.images),
             selectinload(CollectionObject.documents).selectinload(ObjectDocument.condition_report),
+            selectinload(CollectionObject.documents).selectinload(ObjectDocument.custody_receipt),
+            selectinload(CollectionObject.documents).selectinload(ObjectDocument.treatment_record),
             selectinload(CollectionObject.custom_values),
         )
         .where(CollectionObject.id == object_id)
@@ -1020,6 +1131,8 @@ async def update_object_route(
     payload: dict[str, Any] = {
         "accession_number": existing.accession_number,
         "accession_date": existing.accession_date.isoformat() if existing.accession_date else "",
+        "client_id": str(existing.client_id) if existing.client_id is not None else "",
+        "client_reference": existing.client_reference or "",
         "title": existing.title,
         "object_type": existing.object_type or "",
         "description": existing.description or "",
@@ -1041,6 +1154,29 @@ async def update_object_route(
     for key in list(payload.keys()):
         if key in form:
             payload[key] = form.get(key, "")
+
+    new_client_name = str(form.get("new_client_name") or "").strip()
+    if new_client_name:
+        try:
+            created_client = get_or_create_client_by_name(
+                db, name=new_client_name, user=current_user, auto_commit=False
+            )
+            payload["client_id"] = str(created_client.id)
+        except ValueError as exc:
+            db.rollback()
+            fresh_obj = _load_object_or_404(db, object_id)
+            return _render_object_detail(
+                request,
+                db,
+                obj=fresh_obj,
+                current_user=current_user,
+                subtab=edit_tab or "overview",
+                edit_mode=True,
+                form_error=str(exc),
+                draft_data=payload,
+                draft_custom=_extract_custom_inputs(form, custom_defs),
+                status_code=400,
+            )
 
     # Recompute sort years when date_display is edited without explicit date_start/date_end inputs
     if "date_display" in form and "date_start" not in form and "date_end" not in form:
@@ -1142,30 +1278,6 @@ def update_object_status_route(
     return RedirectResponse(url=f"/objects/{object_id}?msg=saved", status_code=303)
 
 
-@router.post("/objects/{object_id}/deaccession")
-def deaccession_object_route(
-    object_id: int,
-    confirmation_text: str = Form(""),
-    reason: str = Form(""),
-    db: Session = Depends(get_db),
-    current_user: User = Depends(require_admin),
-):
-    try:
-        deaccession_object(
-            db,
-            object_id=object_id,
-            confirmation_text=confirmation_text,
-            reason=reason,
-            user=current_user,
-        )
-    except LookupError as exc:
-        raise HTTPException(status_code=404, detail="Object not found.") from exc
-    except ValueError as exc:
-        qs = urlencode({"err": str(exc)})
-        return RedirectResponse(url=f"/objects/{object_id}?{qs}", status_code=303)
-    return RedirectResponse(url="/?msg=deaccessioned", status_code=303)
-
-
 @router.post("/objects/{object_id}/delete")
 def delete_object_route(
     request: Request,
@@ -1215,7 +1327,7 @@ def create_object_part_route(
             user=current_user,
         )
         part.parent_object_id = parent.id
-        part.accession_id = parent.accession_id
+        part.client_id = parent.client_id
         db.commit()
     except ValueError as exc:
         qs = urlencode({"err": str(exc)})
@@ -1467,11 +1579,15 @@ async def upload_object_document_route(
     title: str = Form(""),
     doc_type: str = Form("Condition report"),
     condition_report_id: str = Form(""),
+    custody_receipt_id: str = Form(""),
+    treatment_record_id: str = Form(""),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_editor),
 ):
     obj = _load_object_or_404(db, object_id)
     parsed_cr_id = int(condition_report_id.strip()) if condition_report_id.strip().isdigit() else None
+    parsed_rec_id = int(custody_receipt_id.strip()) if custody_receipt_id.strip().isdigit() else None
+    parsed_tr_id = int(treatment_record_id.strip()) if treatment_record_id.strip().isdigit() else None
     try:
         await add_object_document_from_upload(
             db,
@@ -1481,6 +1597,8 @@ async def upload_object_document_route(
             title=title,
             doc_type=doc_type,
             condition_report_id=parsed_cr_id,
+            custody_receipt_id=parsed_rec_id,
+            treatment_record_id=parsed_tr_id,
             user=current_user,
         )
     except ValueError as exc:

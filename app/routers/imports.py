@@ -13,7 +13,6 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models import ImportMapping, ObjectList, User
-from app.modules import get_enabled_modules
 from app.security import get_db, require_admin
 from app.services.export_service import export_collection_csv, export_collection_xlsx
 from app.services.media_service import read_upload_bounded
@@ -56,8 +55,7 @@ IMPORT_MESSAGES = {
 def _settings_ctx(db: Session, current_user: User) -> dict[str, Any]:
     return {
         "current_user": current_user,
-        "institution_name": get_setting(db, "institution_name", "Collections"),
-        "enabled_modules": get_enabled_modules(db),
+        "institution_name": get_setting(db, "institution_name", "Shoebox"),
         "hide_tabs": True,
         "settings_section": "import_export",
         "last_backup_label": get_setting(db, "last_backup_at", "Not yet run"),
@@ -454,7 +452,6 @@ def export_collection_route(
     current_user: User = Depends(require_admin),
 ):
     full = export_scope != "view"
-    enabled_modules = get_enabled_modules(db)
     stamp = date.today().isoformat()
 
     if format.lower() == "xlsx":
@@ -464,7 +461,6 @@ def export_collection_route(
             q=q,
             scope=scope,
             view=view,
-            enabled_modules=enabled_modules,
         )
         return Response(
             content=payload,
@@ -478,7 +474,6 @@ def export_collection_route(
         q=q,
         scope=scope,
         view=view,
-        enabled_modules=enabled_modules,
     )
     return Response(
         content=payload,

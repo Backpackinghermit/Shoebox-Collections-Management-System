@@ -6,20 +6,24 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-from sqlalchemy import String, and_, cast, func, not_, or_, select
+from sqlalchemy import String, and_, cast, exists, func, not_, or_, select
 from sqlalchemy.orm import Session
 
 from app.models import (
+    Client,
     CollectionObject,
+    ConditionReport,
+    CustodyReceipt,
     CustomFieldValue,
     Location,
+    TreatmentRecord,
     Vocabulary,
     VocabularyTerm,
 )
 
 CUSTOM_FIELD_PREFIX = "custom:"
 
-# Field prefix aliases accepted in the search box (e.g. `type:quilt`, `loc:"vault b"`).
+# Field prefix aliases accepted in the search box (e.g. `type:quilt`, `client:"smith"`, `loc:"vault b"`).
 _FIELD_ALIASES: dict[str, str] = {
     "type": "object_type",
     "object_type": "object_type",
@@ -28,6 +32,9 @@ _FIELD_ALIASES: dict[str, str] = {
     "maker": "maker",
     "artist": "maker",
     "creator": "maker",
+    "client": "client",
+    "client_ref": "client_reference",
+    "ref": "client_reference",
     "medium": "medium",
     "material": "medium",
     "materials": "medium",
@@ -41,6 +48,7 @@ _FIELD_ALIASES: dict[str, str] = {
     "loc": "location",
     "accession": "accession_number",
     "acc": "accession_number",
+    "job": "accession_number",
     "credit": "credit_line",
     "credit_line": "credit_line",
     "date": "date",
@@ -87,10 +95,12 @@ _DATE_BEFORE_RE = re.compile(r"\b(?:before|earlier\s+than|pre-?)\s*(\d{4})\b", r
 _DATE_AFTER_RE = re.compile(r"\b(?:after|since|later\s+than|post-?)\s*(\d{4})\b", re.IGNORECASE)
 
 _STATUS_PHRASES: list[tuple[re.Pattern[str], str]] = [
-    (re.compile(r"\b(not\s+)?on\s+view\b", re.IGNORECASE), "On view"),
-    (re.compile(r"\b(not\s+)?in\s+storage\b", re.IGNORECASE), "In storage"),
-    (re.compile(r"\b(not\s+)?on\s+loan\b", re.IGNORECASE), "On loan"),
-    (re.compile(r"\b(not\s+)?deaccessioned\b", re.IGNORECASE), "Deaccessioned"),
+    (re.compile(r"\b(not\s+)?intake(?:\s*/\s*pending)?\b", re.IGNORECASE), "Intake / Pending"),
+    (re.compile(r"\b(not\s+)?in\s+examination\b", re.IGNORECASE), "In examination"),
+    (re.compile(r"\b(not\s+)?proposal\s+sent\b", re.IGNORECASE), "Proposal sent"),
+    (re.compile(r"\b(not\s+)?in\s+treatment\b", re.IGNORECASE), "In treatment"),
+    (re.compile(r"\b(not\s+)?ready\s+for\s+pickup\b", re.IGNORECASE), "Ready for pickup"),
+    (re.compile(r"\b(not\s+)?(?:completed|returned)(?:\s*/\s*returned)?\b", re.IGNORECASE), "Completed / Returned"),
 ]
 _CONSERVATION_RE = re.compile(
     r"\b(not\s+)?(?:needs?\s+conservation|conservation\s+needed|requiring\s+conservation)\b",
@@ -113,7 +123,6 @@ class ParsedSearch:
 
     clause: Any | None
     chips: list[dict[str, str]] = field(default_factory=list)
-    includes_deaccessioned: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -230,11 +239,10 @@ def _split_quoted_segments(text: str) -> list[tuple[bool, str]]:
 
 def _extract_natural_filters(
     raw_query: str,
-) -> tuple[str, list[Any], list[dict[str, str]], bool]:
+) -> tuple[str, list[Any], list[dict[str, str]]]:
     """Extract deterministic date/status/conservation cues from unquoted natural language."""
     extra_clauses: list[Any] = []
     chips: list[dict[str, str]] = []
-    includes_deaccessioned = False
 
     rebuilt_parts: list[str] = []
     first_unquoted = True
@@ -249,13 +257,10 @@ def _extract_natural_filters(
             first_unquoted = False
             work = _LEADING_FILLER_RE.sub("", work)
 
-        # 1. Status phrases ("on view", "not on view", "in storage", "on loan", "deaccessioned")
+        # 1. Status phrases ("intake", "in examination", "proposal sent", "in treatment", "ready for pickup", "completed")
         for pat, status_label in _STATUS_PHRASES:
             def _sub_status(m: re.Match[str], label: str = status_label) -> str:
-                nonlocal includes_deaccessioned
                 negated = bool(m.group(1))
-                if label == "Deaccessioned" and not negated:
-                    includes_deaccessioned = True
                 if negated:
                     extra_clauses.append(
                         or_(CollectionObject.status.is_(None), CollectionObject.status != label)
@@ -358,7 +363,7 @@ def _extract_natural_filters(
         rebuilt_parts.append(work)
 
     cleaned = " ".join("".join(rebuilt_parts).split())
-    return cleaned, extra_clauses, chips, includes_deaccessioned
+    return cleaned, extra_clauses, chips
 
 
 # ---------------------------------------------------------------------------
@@ -632,9 +637,6 @@ def _build_all_fields_term_clause_for(
     db: Session,
     term_text: str,
     *,
-    vocab_enabled: bool,
-    enabled_modules: dict[str, bool],
-    module_registry: Any,
     add_chip: Callable[[str, str], None],
 ) -> Any:
     low = term_text.lower()
@@ -646,9 +648,59 @@ def _build_all_fields_term_clause_for(
             func.coalesce(cast(CustomFieldValue.value_date, String), "").like(pat, escape="\\"),
         )
     )
+    client_match_ids = select(Client.id).where(
+        or_(
+            _like_col(Client.name, pat),
+            _like_col(Client.contact_person, pat),
+            _like_col(Client.email, pat),
+        )
+    )
+    cond_report_exists = exists(
+        select(ConditionReport.id).where(
+            ConditionReport.object_id == CollectionObject.id,
+            or_(
+                _like_col(ConditionReport.report_number, pat),
+                _like_col(ConditionReport.title, pat),
+                _like_col(ConditionReport.reason, pat),
+                _like_col(ConditionReport.summary_notes, pat),
+                _like_col(ConditionReport.recommended_actions, pat),
+                _like_col(ConditionReport.examiner, pat),
+                _like_col(ConditionReport.search_text, pat),
+            ),
+        )
+    )
+    custody_receipt_exists = exists(
+        select(CustodyReceipt.id).where(
+            CustodyReceipt.object_id == CollectionObject.id,
+            or_(
+                _like_col(CustodyReceipt.receipt_number, pat),
+                _like_col(CustodyReceipt.title, pat),
+                _like_col(CustodyReceipt.location_text, pat),
+                _like_col(CustodyReceipt.accompanying_items, pat),
+                _like_col(CustodyReceipt.condition_summary, pat),
+                _like_col(CustodyReceipt.exceptions_notes, pat),
+                _like_col(CustodyReceipt.search_text, pat),
+            ),
+        )
+    )
+    treatment_record_exists = exists(
+        select(TreatmentRecord.id).where(
+            TreatmentRecord.object_id == CollectionObject.id,
+            or_(
+                _like_col(TreatmentRecord.record_number, pat),
+                _like_col(TreatmentRecord.title, pat),
+                _like_col(TreatmentRecord.conservator, pat),
+                _like_col(TreatmentRecord.fee_estimate, pat),
+                _like_col(TreatmentRecord.approved_by, pat),
+                _like_col(TreatmentRecord.summary_text, pat),
+                _like_col(TreatmentRecord.search_text, pat),
+            ),
+        )
+    )
     clauses: list[Any] = [
         _like_col(CollectionObject.accession_number, pat),
         func.coalesce(cast(CollectionObject.accession_date, String), "").like(pat, escape="\\"),
+        _like_col(CollectionObject.client_reference, pat),
         _like_col(CollectionObject.title, pat),
         _like_col(CollectionObject.object_type, pat),
         _like_col(CollectionObject.description, pat),
@@ -664,47 +716,45 @@ def _build_all_fields_term_clause_for(
         _like_col(CollectionObject.notes, pat),
         _like_col(CollectionObject.status, pat),
         _like_col(Location.full_path, pat),
+        CollectionObject.client_id.in_(client_match_ids),
         CollectionObject.id.in_(cf_match_ids),
+        cond_report_exists,
+        custody_receipt_exists,
+        treatment_record_exists,
     ]
     if "conserv" in low:
         clauses.append(CollectionObject.needs_conservation.is_(True))
 
-    # Respect module visibility rule via unified MODULE_REGISTRY
-    for mod_key, mod in module_registry.modules.items():
-        if enabled_modules.get(mod_key) and mod_key != "vocabularies":
-            clauses.append(func.coalesce(mod.build_search_clause(pat), False))
-
     # Controlled Vocabulary expansion (synonyms + parent->child hierarchy + linked custom fields)
-    if vocab_enabled:
-        exp = expand_vocabulary_term(db, term_text)
-        if exp.canonical_terms:
-            if exp.chip_note:
-                add_chip("Vocab", exp.chip_note)
-            for c_term in exp.canonical_terms:
-                c_pat = f"%{escape_like(c_term.lower())}%"
-                clauses.extend(
-                    [
-                        _like_col(CollectionObject.object_type, c_pat),
-                        _like_col(CollectionObject.medium, c_pat),
-                        _like_col(CollectionObject.keywords, c_pat),
-                        _like_col(CollectionObject.maker, c_pat),
-                        _like_col(CollectionObject.condition, c_pat),
-                        _like_col(CollectionObject.credit_line, c_pat),
-                    ]
-                )
-            if exp.linked_custom_field_ids:
-                cf_exp_clauses = [
-                    _like_col(CustomFieldValue.value_text, f"%{escape_like(c_term.lower())}%")
-                    for c_term in exp.canonical_terms
+    exp = expand_vocabulary_term(db, term_text)
+    if exp.canonical_terms:
+        if exp.chip_note:
+            add_chip("Vocab", exp.chip_note)
+        for c_term in exp.canonical_terms:
+            c_pat = f"%{escape_like(c_term.lower())}%"
+            clauses.extend(
+                [
+                    _like_col(CollectionObject.object_type, c_pat),
+                    _like_col(CollectionObject.medium, c_pat),
+                    _like_col(CollectionObject.keywords, c_pat),
+                    _like_col(CollectionObject.maker, c_pat),
+                    _like_col(CollectionObject.condition, c_pat),
+                    _like_col(CollectionObject.credit_line, c_pat),
                 ]
-                clauses.append(
-                    CollectionObject.id.in_(
-                        select(CustomFieldValue.object_id).where(
-                            CustomFieldValue.field_id.in_(exp.linked_custom_field_ids),
-                            or_(*cf_exp_clauses),
-                        )
+            )
+        if exp.linked_custom_field_ids:
+            cf_exp_clauses = [
+                _like_col(CustomFieldValue.value_text, f"%{escape_like(c_term.lower())}%")
+                for c_term in exp.canonical_terms
+            ]
+            clauses.append(
+                CollectionObject.id.in_(
+                    select(CustomFieldValue.object_id).where(
+                        CustomFieldValue.field_id.in_(exp.linked_custom_field_ids),
+                        or_(*cf_exp_clauses),
                     )
                 )
+            )
     return or_(*clauses)
 
 
@@ -713,22 +763,18 @@ def build_object_search(
     *,
     q: str,
     scope: str = "all",
-    enabled_modules: dict[str, bool],
-    module_registry: Any,
 ) -> ParsedSearch:
     """Compile a user search query into a SQLAlchemy WHERE clause and interpretation chips."""
     q_clean = (q or "").strip()
     if not q_clean:
         return ParsedSearch(clause=None)
 
-    vocab_enabled = bool(enabled_modules.get("vocabularies"))
     chips: list[dict[str, str]] = []
     natural_clauses: list[Any] = []
-    includes_deaccessioned = False
 
     working_q = q_clean
     if scope == "all":
-        working_q, natural_clauses, chips, includes_deaccessioned = _extract_natural_filters(q_clean)
+        working_q, natural_clauses, chips = _extract_natural_filters(q_clean)
 
     # Track chip deduplication
     seen_chips: set[tuple[str, str]] = {(c["label"], c["value"]) for c in chips}
@@ -743,9 +789,6 @@ def build_object_search(
         primary = _build_all_fields_term_clause_for(
             db,
             term_text,
-            vocab_enabled=vocab_enabled,
-            enabled_modules=enabled_modules,
-            module_registry=module_registry,
             add_chip=_add_chip,
         )
         if allow_singular and " " not in term_text:
@@ -756,23 +799,19 @@ def build_object_search(
                     _build_all_fields_term_clause_for(
                         db,
                         singular,
-                        vocab_enabled=vocab_enabled,
-                        enabled_modules=enabled_modules,
-                        module_registry=module_registry,
                         add_chip=_add_chip,
                     ),
                 )
         return primary
 
     def _eval_token(tok: _Token) -> Any | None:
-        nonlocal includes_deaccessioned
         val = (tok.value or "").strip()
         if not val:
             return None
         low = val.lower()
         pat = f"%{escape_like(low)}%"
 
-        # Explicit field prefix (e.g. `type:quilt`, `location:"vault b"`, `date:1850..1900`)
+        # Explicit field prefix (e.g. `type:quilt`, `client:"smith"`, `location:"vault b"`, `date:1850..1900`)
         target_field = tok.field
         if target_field is None and scope != "all":
             target_field = scope
@@ -784,10 +823,24 @@ def build_object_search(
             return clause
 
         if target_field == "status":
-            if "deaccessioned" in low:
-                includes_deaccessioned = True
             _add_chip("Status", val)
             return _like_col(CollectionObject.status, pat)
+
+        if target_field == "client":
+            if tok.field:
+                _add_chip("Client", val)
+            return or_(
+                CollectionObject.client_id.in_(
+                    select(Client.id).where(
+                        or_(
+                            _like_col(Client.name, pat),
+                            _like_col(Client.contact_person, pat),
+                            _like_col(Client.email, pat),
+                        )
+                    )
+                ),
+                _like_col(CollectionObject.client_reference, pat),
+            )
 
         if target_field == "location":
             _add_chip("Location", val)
@@ -814,6 +867,7 @@ def build_object_search(
         if target_field in (
             "title",
             "accession_number",
+            "client_reference",
             "object_type",
             "maker",
             "medium",
@@ -829,13 +883,12 @@ def build_object_search(
                 singular = _singular_variant(val)
                 if singular:
                     field_clauses.append(_like_col(col, f"%{escape_like(singular.lower())}%"))
-            if vocab_enabled:
-                exp = expand_vocabulary_term(db, val, target_field=target_field)
-                if exp.canonical_terms:
-                    if exp.chip_note:
-                        _add_chip("Vocab", exp.chip_note)
-                    for c_term in exp.canonical_terms:
-                        field_clauses.append(_like_col(col, f"%{escape_like(c_term.lower())}%"))
+            exp = expand_vocabulary_term(db, val, target_field=target_field)
+            if exp.canonical_terms:
+                if exp.chip_note:
+                    _add_chip("Vocab", exp.chip_note)
+                for c_term in exp.canonical_terms:
+                    field_clauses.append(_like_col(col, f"%{escape_like(c_term.lower())}%"))
             return field_clauses[0] if len(field_clauses) == 1 else or_(*field_clauses)
 
         return _build_all_fields_term_clause(val, allow_singular=not tok.quoted)
@@ -855,5 +908,4 @@ def build_object_search(
     return ParsedSearch(
         clause=combined,
         chips=chips,
-        includes_deaccessioned=includes_deaccessioned,
     )

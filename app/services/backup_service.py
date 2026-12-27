@@ -121,7 +121,7 @@ def _inspect_snapshot_db(snapshot_path: Path) -> tuple[str | None, dict[str, int
         alembic_rev = str(rev_row[0]) if rev_row else None
 
         counts: dict[str, int] = {}
-        for tbl in ("objects", "exhibitions", "loans", "users"):
+        for tbl in ("objects", "clients", "condition_reports", "users"):
             exists = cur.execute(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (tbl,)
             ).fetchone()

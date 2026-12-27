@@ -119,8 +119,10 @@ def test_xlsx_export_keeps_equals_sign_values_as_text(client: TestClient) -> Non
     xlsx = client.get("/settings/export?format=xlsx&export_scope=full")
     ws = load_workbook(io.BytesIO(xlsx.content)).active
     assert ws is not None
-    assert ws.cell(row=2, column=3).value == "=SUM(1,2)"
-    assert ws.cell(row=2, column=3).data_type == "s"
+    headers = [ws.cell(row=1, column=c).value for c in range(1, ws.max_column + 1)]
+    title_col = headers.index("Title") + 1
+    assert ws.cell(row=2, column=title_col).value == "=SUM(1,2)"
+    assert ws.cell(row=2, column=title_col).data_type == "s"
 
 
 def test_view_export_with_search_text(client: TestClient) -> None:

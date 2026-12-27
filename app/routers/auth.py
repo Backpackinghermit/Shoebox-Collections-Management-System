@@ -8,7 +8,6 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models import User
-from app.modules import get_enabled_modules
 from app.security import (
     create_user_session,
     delete_user_session,
@@ -167,8 +166,7 @@ def profile_page(
         "profile.html",
         {
             "current_user": current_user,
-            "institution_name": get_setting(db, "institution_name", "Collections"),
-            "enabled_modules": get_enabled_modules(db),
+            "institution_name": get_setting(db, "institution_name", "Shoebox"),
             "active_tab": "",
             "last_backup_label": get_setting(db, "last_backup_at", "Not yet run"),
             "message": None,
@@ -187,8 +185,7 @@ def change_password(
 ):
     ctx = {
         "current_user": current_user,
-        "institution_name": get_setting(db, "institution_name", "Collections"),
-        "enabled_modules": get_enabled_modules(db),
+        "institution_name": get_setting(db, "institution_name", "Shoebox"),
         "active_tab": "",
         "last_backup_label": get_setting(db, "last_backup_at", "Not yet run"),
         "message": None,

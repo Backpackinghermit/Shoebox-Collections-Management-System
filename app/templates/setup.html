@@ -1,11 +1,11 @@
 {% extends "base.html" %}
-{% block title %}First-time setup — Collections{% endblock %}
+{% block title %}First-time setup — Shoebox Conservation{% endblock %}
 
 {% block content %}
 <main class="setup-container">
   <div style="margin-bottom:20px;">
-    <h1 style="font-family:var(--font-serif);font-size:28px;font-weight:600;margin:0;">Let’s set up your collection</h1>
-    <p style="color:var(--text-secondary);margin:6px 0 0;">Three quick steps. You can change any of these later in Settings.</p>
+    <h1 style="font-family:var(--font-serif);font-size:28px;font-weight:600;margin:0;">Let’s set up your conservation studio</h1>
+    <p style="color:var(--text-secondary);margin:6px 0 0;">Quick setup for your practice profile, account, and backups. You can change any of these later in Settings.</p>
   </div>
 
   {% if error %}
@@ -14,8 +14,28 @@
 
   <form action="/setup" method="post" class="card">
     <div class="form-group">
-      <label for="institution_name">Institution name</label>
-      <input type="text" id="institution_name" name="institution_name" class="form-control" value="{{ form.institution_name or '' }}" placeholder="e.g. Oakridge Historical Society" required>
+      <label for="institution_name">Studio / Practice name</label>
+      <input type="text" id="institution_name" name="institution_name" class="form-control" value="{{ form.institution_name or '' }}" placeholder="e.g. Oakridge Conservation Studio" required>
+    </div>
+
+    <div class="form-group">
+      <label for="studio_address">Studio address (optional — shown on report letterheads)</label>
+      <input type="text" id="studio_address" name="studio_address" class="form-control" value="{{ form.studio_address or '' }}" placeholder="123 Main St, City, State ZIP">
+    </div>
+
+    <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;">
+      <div class="form-group">
+        <label for="studio_phone">Phone (optional)</label>
+        <input type="text" id="studio_phone" name="studio_phone" class="form-control" value="{{ form.studio_phone or '' }}">
+      </div>
+      <div class="form-group">
+        <label for="studio_email">Email (optional)</label>
+        <input type="email" id="studio_email" name="studio_email" class="form-control" value="{{ form.studio_email or '' }}">
+      </div>
+      <div class="form-group">
+        <label for="studio_website">Website (optional)</label>
+        <input type="text" id="studio_website" name="studio_website" class="form-control" value="{{ form.studio_website or '' }}">
+      </div>
     </div>
 
     <hr style="border:0;border-top:1px solid var(--border);margin:20px 0;">
@@ -36,63 +56,6 @@
       <input type="password" id="admin_password" name="admin_password" class="form-control" minlength="8" required>
       <div class="form-help">At least 8 characters.</div>
     </div>
-
-    <hr style="border:0;border-top:1px solid var(--border);margin:20px 0;">
-
-    <h2 style="font-family:var(--font-serif);font-size:18px;margin:0 0 6px;">How do you plan to use this collection?</h2>
-    <p class="form-help" style="margin:0 0 12px;">Pick a starting preset—it simply selects which optional features to turn on. Objects and Recent are always included, and you can change any switch later in Settings without losing data.</p>
-
-    {% set chosen_modules = form.enabled_modules if form.enabled_modules is defined else None %}
-    <div id="setup-preset-cards" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin-bottom:12px;">
-      {% for preset in module_presets %}
-      <button
-        type="button"
-        class="checkbox-card"
-        data-preset-key="{{ preset.key }}"
-        data-preset-modules="{{ preset.enabled_modules|join(',') }}"
-        onclick="applySetupPreset(this)"
-        style="text-align:left;cursor:pointer;background:var(--surface);margin:0;width:100%;align-items:flex-start;"
-      >
-        <div style="flex:1;">
-          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-weight:600;color:var(--text);">
-            <span>{{ preset.label }}</span>
-            {% if preset.badge %}
-            <span class="chip active" style="font-size:10px;padding:1px 6px;">{{ preset.badge }}</span>
-            {% endif %}
-          </div>
-          <div class="form-help" style="margin-top:3px;">{{ preset.description }}</div>
-        </div>
-      </button>
-      {% endfor %}
-    </div>
-
-    <details id="setup-customize-modules" style="border:1px solid var(--border);border-radius:8px;padding:12px 16px;background:var(--bg);">
-      <summary style="cursor:pointer;font-weight:600;font-size:14px;display:flex;align-items:center;justify-content:space-between;gap:8px;list-style:none;">
-        <span>Customize individual features</span>
-        <span id="setup-module-count" class="form-help" style="margin:0;font-weight:400;"></span>
-      </summary>
-      <div style="display:flex;gap:8px;margin:12px 0 10px;flex-wrap:wrap;">
-        <button type="button" class="btn btn-sm" onclick="setAllSetupModules(true)">Enable all</button>
-        <button type="button" class="btn btn-sm" onclick="setAllSetupModules(false)">Minimal (none)</button>
-      </div>
-      {% for mod in optional_modules %}
-      <label class="checkbox-card" style="margin-bottom:8px;">
-        <input
-          type="checkbox"
-          class="setup-module-checkbox"
-          data-module-key="{{ mod.key }}"
-          name="enable_{{ mod.key }}"
-          value="true"
-          onchange="syncSetupPresetHighlight()"
-          {% if chosen_modules is not none %}{% if chosen_modules.get(mod.key) %}checked{% endif %}{% elif mod.default_enabled %}checked{% endif %}
-        >
-        <div>
-          <div style="font-weight:600;">{{ mod.label }}</div>
-          <div class="form-help">{{ mod.description }}</div>
-        </div>
-      </label>
-      {% endfor %}
-    </details>
 
     <hr style="border:0;border-top:1px solid var(--border);margin:20px 0;">
 
@@ -255,40 +218,5 @@
     if (inp && _sfpCur) inp.value = _sfpCur;
     document.getElementById("setup-folder-dialog").close();
   }
-
-  function applySetupPreset(btn) {
-    const raw = btn.dataset.presetModules || "";
-    const enabledSet = new Set(raw ? raw.split(",").filter(Boolean) : []);
-    document.querySelectorAll(".setup-module-checkbox").forEach(function (cb) {
-      cb.checked = enabledSet.has(cb.dataset.moduleKey);
-    });
-    syncSetupPresetHighlight();
-  }
-
-  function setAllSetupModules(on) {
-    document.querySelectorAll(".setup-module-checkbox").forEach(function (cb) {
-      cb.checked = on;
-    });
-    syncSetupPresetHighlight();
-  }
-
-  function syncSetupPresetHighlight() {
-    const cbs = Array.from(document.querySelectorAll(".setup-module-checkbox"));
-    const checkedKeys = cbs.filter(function (cb) { return cb.checked; }).map(function (cb) { return cb.dataset.moduleKey; }).sort().join(",");
-    const countEl = document.getElementById("setup-module-count");
-    if (countEl) {
-      const checkedCount = cbs.filter(function (cb) { return cb.checked; }).length;
-      countEl.textContent = checkedCount + " of " + cbs.length + " selected";
-    }
-    document.querySelectorAll("#setup-preset-cards [data-preset-key]").forEach(function (card) {
-      const raw = card.dataset.presetModules || "";
-      const cardKeys = (raw ? raw.split(",").filter(Boolean) : []).sort().join(",");
-      const isMatch = cardKeys === checkedKeys;
-      card.style.borderColor = isMatch ? "var(--accent)" : "";
-      card.style.boxShadow = isMatch ? "0 0 0 1px var(--accent)" : "";
-    });
-  }
-
-  syncSetupPresetHighlight();
 </script>
 {% endblock %}

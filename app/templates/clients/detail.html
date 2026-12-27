@@ -1,0 +1,271 @@
+{% extends "base.html" %}
+{% block title %}{{ client.name }} — Clients — {{ institution_name or "Shoebox" }}{% endblock %}
+
+{% macro status_dot_class(st) -%}
+  {%- if st in ('In treatment', 'Ready for pickup') -%}dot-green
+  {%- elif st in ('Intake / Pending', 'In examination', 'Proposal sent') -%}dot-blue
+  {%- elif st == 'Needs conservation' -%}dot-amber
+  {%- elif st == 'Completed / Returned' -%}dot-neutral
+  {%- else -%}dot-neutral{%- endif -%}
+{%- endmacro %}
+
+{% block content %}
+<main style="background:var(--surface);flex:1;">
+  <div class="object-topbar" style="border-bottom:1px solid var(--border-subtle);">
+    <a href="/clients">Clients</a>
+    <span style="color:var(--text-secondary);">/</span>
+    <span>{{ client.name }}</span>
+    <div class="header-spacer"></div>
+
+    {% if current_user.role != 'viewer' %}
+    <button type="button" class="btn" onclick="document.getElementById('link-client-objects-dialog').showModal()">+ Link existing objects</button>
+    <a href="/objects/new?client_id={{ client.id }}" class="btn">+ Add object for client</a>
+    {% if edit_mode %}
+    <a href="/clients/{{ client.id }}" class="btn">Cancel</a>
+    <button type="submit" form="client-edit-form" class="btn btn-primary">Save client</button>
+    {% else %}
+    <a href="/clients/{{ client.id }}?edit=1" class="btn btn-primary">Edit client</a>
+    {% endif %}
+    {% endif %}
+  </div>
+
+  {% if flash_message %}
+  <div style="padding:14px 24px 0;">
+    <div class="alert alert-success" role="status" style="margin:0;">{{ flash_message }}</div>
+  </div>
+  {% endif %}
+
+  {% if conflict_error %}
+  <div style="padding:14px 24px 0;">
+    <div class="alert alert-warning" role="alert" style="margin:0;">
+      <div style="font-weight:600;margin-bottom:4px;">Concurrent edit conflict — overwrite prevented</div>
+      <div>{{ conflict_error }}</div>
+      <div style="font-size:13px;margin-top:6px;">
+        Your unsaved edits are preserved below over version {{ client.version }}. Review and click <strong>Save client</strong> to apply, or <a href="/clients/{{ client.id }}">cancel</a>.
+      </div>
+    </div>
+  </div>
+  {% endif %}
+
+  {% if error_message %}
+  <div style="padding:14px 24px 0;">
+    <div class="alert alert-error" role="alert" style="margin:0;">{{ error_message }}</div>
+  </div>
+  {% endif %}
+
+  <div style="max-width:1100px;margin:0 auto;padding:24px 24px 48px;display:flex;flex-direction:column;gap:28px;">
+    {% if edit_mode %}
+    {% set d = draft_data if draft_data is not none else {} %}
+    {% set use_draft = draft_data is not none %}
+    <h1 class="sr-only">Edit {{ client.name }}</h1>
+    <form id="client-edit-form" method="post" action="/clients/{{ client.id }}/edit" class="card">
+      <input type="hidden" name="version" value="{{ client.version }}">
+      <div class="form-grid-2">
+        <div class="form-group">
+          <label for="ec_name">Client / Institution name *</label>
+          <input id="ec_name" type="text" name="name" class="form-control" required maxlength="200" value="{{ d.get('name', '') if use_draft else client.name }}">
+        </div>
+        <div class="form-group">
+          <label for="ec_contact">Contact person</label>
+          <input id="ec_contact" type="text" name="contact_person" class="form-control" maxlength="160" value="{{ d.get('contact_person', '') if use_draft else (client.contact_person or '') }}">
+        </div>
+      </div>
+      <div class="form-grid-2">
+        <div class="form-group">
+          <label for="ec_email">Email</label>
+          <input id="ec_email" type="email" name="email" class="form-control" maxlength="255" value="{{ d.get('email', '') if use_draft else (client.email or '') }}">
+        </div>
+        <div class="form-group">
+          <label for="ec_phone">Phone</label>
+          <input id="ec_phone" type="text" name="phone" class="form-control" maxlength="80" value="{{ d.get('phone', '') if use_draft else (client.phone or '') }}">
+        </div>
+      </div>
+      <div class="form-group">
+        <label for="ec_address">Address</label>
+        <textarea id="ec_address" name="address" class="form-control" rows="2">{{ d.get('address', '') if use_draft else (client.address or '') }}</textarea>
+      </div>
+      <div class="form-group">
+        <label for="ec_notes">Notes</label>
+        <textarea id="ec_notes" name="notes" class="form-control" rows="3">{{ d.get('notes', '') if use_draft else (client.notes or '') }}</textarea>
+      </div>
+      <div style="display:flex;justify-content:space-between;align-items:center;border-top:1px solid var(--border);padding-top:16px;">
+        <button type="submit" form="delete-client-form" class="btn btn-danger">Delete client</button>
+        <div style="display:flex;gap:10px;">
+          <a href="/clients/{{ client.id }}" class="btn">Cancel</a>
+          <button type="submit" class="btn btn-primary">Save client</button>
+        </div>
+      </div>
+    </form>
+    <form
+      id="delete-client-form"
+      method="post"
+      action="/clients/{{ client.id }}/delete"
+      data-name="{{ client.name }}"
+      onsubmit="return confirm('Delete client \x22' + this.dataset.name + '\x22? Their objects will remain in the database.');"
+      style="margin:0;"
+    ></form>
+    {% else %}
+    <div>
+      <h1 class="object-title" style="font-size:30px;margin-bottom:8px;">{{ client.name }}</h1>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
+        <span class="chip active">{{ active_objects|length }} active</span>
+        <span class="chip">{{ completed_objects|length }} completed</span>
+      </div>
+    </div>
+
+    <dl class="kv-list" style="max-width:760px;">
+      <dt>Contact person</dt>
+      <dd>{{ client.contact_person or "—" }}</dd>
+
+      <dt>Email</dt>
+      <dd>{% if client.email %}<a href="mailto:{{ client.email }}">{{ client.email }}</a>{% else %}—{% endif %}</dd>
+
+      <dt>Phone</dt>
+      <dd class="mono" style="font-size:14px;">{{ client.phone or "—" }}</dd>
+
+      <dt>Address</dt>
+      <dd style="white-space:pre-line;">{{ client.address or "—" }}</dd>
+
+      <dt>Notes</dt>
+      <dd style="white-space:pre-line;">{{ client.notes or "—" }}</dd>
+    </dl>
+    {% endif %}
+
+    {# Active Objects #}
+    <section class="detail-section">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px;flex-wrap:wrap;">
+        <h2 class="detail-section-title" style="margin:0;">Active objects in studio ({{ active_objects|length }})</h2>
+        {% if current_user.role != 'viewer' %}
+        <a href="/objects/new?client_id={{ client.id }}" class="btn btn-sm">+ Add object</a>
+        {% endif %}
+      </div>
+      {% if active_objects %}
+      <div class="spreadsheet-wrap" style="margin:0;">
+        <table class="spreadsheet-table" style="min-width:560px;">
+          <thead>
+            <tr>
+              <th style="width:52px;" aria-label="Thumbnail"></th>
+              <th>Object / Job #</th>
+              <th>Title</th>
+              <th>Status</th>
+              <th>Location</th>
+              <th style="width:80px;"></th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for obj in active_objects %}
+            <tr>
+              <td>
+                {% set thumb = primary_thumbs.get(obj.id) %}
+                {% if thumb %}
+                <img src="/media/{{ thumb }}" alt="" class="obj-thumb">
+                {% else %}
+                <div class="obj-thumb" aria-hidden="true"></div>
+                {% endif %}
+              </td>
+              <td class="mono"><a href="/objects/{{ obj.id }}">{{ obj.accession_number }}</a></td>
+              <td style="font-weight:600;"><a href="/objects/{{ obj.id }}" style="color:inherit;">{{ obj.title }}</a></td>
+              <td><span class="status-dot {{ status_dot_class(obj.status) }}">{{ obj.status }}</span></td>
+              <td>{{ obj.current_location.name if obj.current_location else "—" }}</td>
+              <td style="text-align:right;">
+                {% if current_user.role != 'viewer' %}
+                <form method="post" action="/clients/{{ client.id }}/objects/{{ obj.id }}/remove" style="margin:0;">
+                  <button type="submit" class="btn btn-sm" title="Unlink from client">Unlink</button>
+                </form>
+                {% endif %}
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <p style="margin:0;color:var(--text-secondary);">No active objects for this client right now.</p>
+      {% endif %}
+    </section>
+
+    {# Completed / Returned Objects #}
+    <section class="detail-section">
+      <h2 class="detail-section-title">Completed / returned objects ({{ completed_objects|length }})</h2>
+      {% if completed_objects %}
+      <div class="spreadsheet-wrap" style="margin:0;">
+        <table class="spreadsheet-table" style="min-width:560px;">
+          <thead>
+            <tr>
+              <th style="width:52px;" aria-label="Thumbnail"></th>
+              <th>Object / Job #</th>
+              <th>Title</th>
+              <th>Status</th>
+              <th>Client Ref #</th>
+              <th style="width:80px;"></th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for obj in completed_objects %}
+            <tr>
+              <td>
+                {% set thumb = primary_thumbs.get(obj.id) %}
+                {% if thumb %}
+                <img src="/media/{{ thumb }}" alt="" class="obj-thumb">
+                {% else %}
+                <div class="obj-thumb" aria-hidden="true"></div>
+                {% endif %}
+              </td>
+              <td class="mono"><a href="/objects/{{ obj.id }}">{{ obj.accession_number }}</a></td>
+              <td style="font-weight:600;"><a href="/objects/{{ obj.id }}" style="color:inherit;">{{ obj.title }}</a></td>
+              <td><span class="status-dot {{ status_dot_class(obj.status) }}">{{ obj.status }}</span></td>
+              <td class="mono" style="font-size:12px;">{{ obj.client_reference or "—" }}</td>
+              <td style="text-align:right;">
+                {% if current_user.role != 'viewer' %}
+                <form method="post" action="/clients/{{ client.id }}/objects/{{ obj.id }}/remove" style="margin:0;">
+                  <button type="submit" class="btn btn-sm" title="Unlink from client">Unlink</button>
+                </form>
+                {% endif %}
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <p style="margin:0;color:var(--text-secondary);">No completed objects recorded for this client yet.</p>
+      {% endif %}
+    </section>
+  </div>
+</main>
+
+{% if current_user.role != 'viewer' %}
+<dialog id="link-client-objects-dialog" class="modal-dialog" aria-labelledby="link-obj-title" style="max-width:580px;">
+  <form method="post" action="/clients/{{ client.id }}/objects/add">
+    <div class="modal-header">
+      <h2 id="link-obj-title">Link existing objects to {{ client.name }}</h2>
+      <button type="button" class="btn btn-sm" onclick="document.getElementById('link-client-objects-dialog').close()">Close</button>
+    </div>
+    <div class="modal-body" style="display:flex;flex-direction:column;gap:12px;">
+      <div class="form-group" style="margin:0;">
+        <label for="client-picker-search">Search objects by Job #, title, or maker</label>
+        <input
+          id="client-picker-search"
+          type="search"
+          class="form-control"
+          placeholder="Type to search…"
+          name="q"
+          hx-get="/clients/picker?client_id={{ client.id }}"
+          hx-trigger="input changed delay:200ms"
+          hx-target="#client-picker-results"
+        >
+      </div>
+      <div id="client-picker-results" style="border:1px solid var(--border);border-radius:6px;">
+        {% include "clients/_picker_results.html" %}
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button type="button" class="btn" onclick="document.getElementById('link-client-objects-dialog').close()">Cancel</button>
+      <button type="submit" class="btn btn-primary">Link selected</button>
+    </div>
+  </form>
+</dialog>
+{% endif %}
+{% endblock %}
+
+{% block footer_left %}<span>Client #{{ client.id }} · Version {{ client.version }}</span>{% endblock %}

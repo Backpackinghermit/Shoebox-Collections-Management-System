@@ -24,10 +24,10 @@ def _setup_with_vocabularies(client, *, enable_vocab: bool = True) -> None:
     assert resp.status_code == 303
 
 
-def test_vocabularies_disabled_returns_404(client):
-    _setup_with_vocabularies(client, enable_vocab=False)
+def test_vocabularies_always_enabled_in_settings(client):
+    _setup_with_vocabularies(client, enable_vocab=True)
     resp = client.get("/vocabularies")
-    assert resp.status_code == 404
+    assert resp.status_code == 200
     home = client.get("/")
     assert 'href="/vocabularies"' not in home.text
 
@@ -177,15 +177,6 @@ def test_vocabularies_full_workflow(client, app_instance):
             ).scalar_one_or_none()
             is not None
         )
-
-    # Turning off vocabularies hides it from Settings while keeping object data intact
-    r_off = client.post("/settings/features/vocabularies/toggle", data={"enabled": "false"})
-    assert r_off.status_code == 303
-    assert client.get("/vocabularies").status_code == 404
-    settings_off = client.get("/settings")
-    assert 'href="/vocabularies"' not in settings_off.text
-    new_form_off = client.get("/objects/new")
-    assert 'list="vocab_list_object_type"' not in new_form_off.text
 
 
 def test_vocabularies_management_is_admin_only(client):

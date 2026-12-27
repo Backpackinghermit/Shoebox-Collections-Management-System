@@ -11,10 +11,8 @@ from sqlalchemy import select
 
 from app.models import (
     AuditLog,
+    Client,
     CollectionObject,
-    Exhibition,
-    ExhibitionObject,
-    FeatureFlag,
     ObjectDocument,
     ObjectImage,
     User,
@@ -325,30 +323,20 @@ def test_search_eav_custom_fields_sorting_filtering_and_hidden_module_exclusion(
     assert "Woven Coverlet" in list_page.text
     assert "Brass Compass" in list_page.text
 
-    # Search exclusion rule for hidden modules:
-    # Put oid1 in exhibition "Autumn Indigo Showcase"
+    # Client search matching: link a client to oid1 and verify search finds oid1 with match hint
     with app_instance.state.session_factory() as db:
-        exh = Exhibition(name="Autumn Showcase 2027", status="planned")
-        db.add(exh)
+        cl = Client(name="Alden Estate Trust")
+        db.add(cl)
         db.flush()
-        db.add(ExhibitionObject(exhibition_id=exh.id, object_id=oid1))
+        obj1 = db.get(CollectionObject, oid1)
+        assert obj1 is not None
+        obj1.client_id = cl.id
         db.commit()
 
-    # While Exhibitions is ON, searching exhibition title matches oid1
-    on_search = client.get("/?q=Autumn+Showcase")
-    assert "Woven Coverlet" in on_search.text
-
-    # Toggle Exhibitions OFF -> data stays in DB, but search & object page exclude it
-    with app_instance.state.session_factory() as db:
-        flag = db.get(FeatureFlag, "exhibitions")
-        assert flag is not None
-        flag.enabled = False
-        db.commit()
-
-    off_search = client.get("/?q=Autumn+Showcase")
-    assert "Woven Coverlet" not in off_search.text
-    obj_detail_off = client.get(f"/objects/{oid1}")
-    assert "Autumn Showcase 2027" not in obj_detail_off.text
+    client_search = client.get("/?q=Alden+Estate")
+    assert "Woven Coverlet" in client_search.text
+    assert "Matched in client" in client_search.text
+    assert "Brass Compass" not in client_search.text
 
 
 def test_media_uploads_locations_move_history_and_audit_trail(
@@ -494,11 +482,28 @@ def test_seeded_200_objects_pagination_navigation_and_admin_gear_visibility(
     with app_instance.state.session_factory() as db:
         seed_demo_data(db, app_instance.state.config, count=200, generate_images=False)
 
-    # Admin sees Settings gear, page 1 of 2, and live Saved Views counts
+    # Admin sees Settings gear, page 1 of 2 for active objects, and completed objects on /completed
+    with app_instance.state.session_factory() as db:
+        active_total = len(
+            list(
+                db.execute(
+                    select(CollectionObject.id).where(CollectionObject.status != "Completed / Returned")
+                )
+                .scalars()
+                .all()
+            )
+        )
+        completed_total = 200 - active_total
+    assert active_total > 100 and completed_total > 0
+
     home_admin = client.get("/")
     assert home_admin.status_code == 200
     assert 'aria-label="Settings"' in home_admin.text
-    assert "Page 1 of 2 (200 matching objects)" in home_admin.text
+    assert f"Page 1 of 2 ({active_total} matching objects)" in home_admin.text
+
+    comp_admin = client.get("/completed")
+    assert comp_admin.status_code == 200
+    assert f"{completed_total} of {completed_total} objects" in comp_admin.text
 
     page2 = client.get("/?page=2")
     assert page2.status_code == 200

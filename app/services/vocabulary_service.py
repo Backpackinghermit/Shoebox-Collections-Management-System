@@ -23,7 +23,6 @@ from app.models import (
     VocabularyTerm,
     utcnow,
 )
-from app.modules import is_module_enabled
 from app.services.audit_service import log_audit_event
 from app.services.object_service import create_custom_field_definition
 
@@ -1146,8 +1145,6 @@ def validate_and_normalize_strict_vocabulary_value(
     """Validate and canonicalize a field value when linked to a strict-mode vocabulary."""
     if raw_value is None or not str(raw_value).strip():
         return raw_value
-    if not is_module_enabled(db, "vocabularies"):
-        return raw_value
 
     vocab = db.execute(
         select(Vocabulary).where(
@@ -1217,9 +1214,6 @@ def validate_strict_vocabularies_for_object(
     changed_custom_ids: set[int] | None = None,
 ) -> tuple[dict[str, Any], dict[int, str] | None]:
     """Validate and normalize core and custom text fields against strict-mode vocabularies."""
-    if not is_module_enabled(db, "vocabularies"):
-        return core_data, custom_inputs
-
     out_core = dict(core_data)
     for field_key in CONTROLLED_FIELD_MAP:
         if changed_core_fields is not None and field_key not in changed_core_fields:

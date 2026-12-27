@@ -1,0 +1,141 @@
+{% extends "base.html" %}
+{% block title %}Clients — {{ institution_name or "Shoebox" }}{% endblock %}
+
+{% block content %}
+<main style="background:var(--surface);flex:1;padding:24px 32px 48px;">
+  <div style="max-width:1100px;margin:0 auto;display:flex;flex-direction:column;gap:18px;">
+    <div style="display:flex;align-items:flex-end;justify-content:space-between;gap:16px;flex-wrap:wrap;">
+      <div>
+        <h1 class="object-title" style="font-size:30px;margin-bottom:4px;">Clients</h1>
+        <p style="margin:0;color:var(--text-secondary);font-size:14px;">
+          Manage individuals and institutions and view every active or completed object belonging to each client.
+        </p>
+      </div>
+      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+        <form method="get" action="/clients" style="display:flex;gap:6px;margin:0;">
+          <label for="client-filter-q" class="sr-only">Filter clients</label>
+          <input
+            id="client-filter-q"
+            type="search"
+            name="q"
+            value="{{ filter_q or '' }}"
+            class="form-control"
+            placeholder="Search clients…"
+            style="width:220px;"
+          >
+          <button type="submit" class="btn">Filter</button>
+          {% if filter_q %}
+          <a href="/clients" class="btn">Clear</a>
+          {% endif %}
+        </form>
+        {% if current_user.role != 'viewer' %}
+        <button type="button" class="btn btn-primary" onclick="document.getElementById('new-client-dialog').showModal()">+ New client</button>
+        {% endif %}
+      </div>
+    </div>
+
+    {% if flash_message %}
+    <div class="alert alert-success" role="status" style="margin:0;">{{ flash_message }}</div>
+    {% endif %}
+    {% if error_message %}
+    <div class="alert alert-error" role="alert" style="margin:0;">{{ error_message }}</div>
+    {% endif %}
+
+    {% if client_rows %}
+    <div class="spreadsheet-wrap" style="margin:0;">
+      <table class="spreadsheet-table" aria-label="Clients directory">
+        <thead>
+          <tr>
+            <th>Client</th>
+            <th>Contact person</th>
+            <th>Email</th>
+            <th>Phone</th>
+            <th style="text-align:right;">Active</th>
+            <th style="text-align:right;">Completed</th>
+            <th style="text-align:right;">Total</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in client_rows %}
+          {% set c = row.client %}
+          <tr class="obj-row" style="cursor:pointer;" onclick="if(!event.target.closest('a,button')) window.location.href='/clients/{{ c.id }}';">
+            <td style="font-weight:600;"><a href="/clients/{{ c.id }}" style="color:inherit;">{{ c.name }}</a></td>
+            <td>{{ c.contact_person or "—" }}</td>
+            <td>{% if c.email %}<a href="mailto:{{ c.email }}">{{ c.email }}</a>{% else %}—{% endif %}</td>
+            <td class="mono" style="font-size:13px;">{{ c.phone or "—" }}</td>
+            <td class="mono" style="text-align:right;">
+              {% if row.active_count > 0 %}
+              <span class="chip active" style="font-size:12px;">{{ row.active_count }}</span>
+              {% else %}
+              <span style="color:var(--text-secondary);">0</span>
+              {% endif %}
+            </td>
+            <td class="mono" style="text-align:right;color:var(--text-secondary);">{{ row.completed_count }}</td>
+            <td class="mono" style="text-align:right;font-weight:600;">{{ row.total_count }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <div class="card" style="padding:36px 24px;text-align:center;">
+      {% if filter_q %}
+      <p style="margin:0 0 12px;color:var(--text-secondary);">No clients match “{{ filter_q }}”.</p>
+      <a href="/clients" class="btn">Clear filter</a>
+      {% else %}
+      <h2 style="font-family:var(--font-serif);font-size:20px;margin:0 0 6px;">No clients yet</h2>
+      <p style="margin:0 0 16px;color:var(--text-secondary);">Add your first client or institution to group incoming objects and auto-fill receipts and reports.</p>
+      {% if current_user.role != 'viewer' %}
+      <button type="button" class="btn btn-primary" onclick="document.getElementById('new-client-dialog').showModal()">+ New client</button>
+      {% endif %}
+      {% endif %}
+    </div>
+    {% endif %}
+  </div>
+</main>
+
+{% if current_user.role != 'viewer' %}
+<dialog id="new-client-dialog" class="modal-dialog" aria-labelledby="new-client-title" style="max-width:560px;">
+  <form method="post" action="/clients/new">
+    <div class="modal-header">
+      <h2 id="new-client-title">New client</h2>
+      <button type="button" class="btn btn-sm" onclick="document.getElementById('new-client-dialog').close()">Close</button>
+    </div>
+    <div class="modal-body">
+      <div class="form-group">
+        <label for="nc_name">Client / Institution name *</label>
+        <input id="nc_name" type="text" name="name" class="form-control" required maxlength="200" placeholder="e.g. Jane Smith or Oakridge Historical Society">
+      </div>
+      <div class="form-group">
+        <label for="nc_contact">Contact person</label>
+        <input id="nc_contact" type="text" name="contact_person" class="form-control" maxlength="160" placeholder="Optional">
+      </div>
+      <div class="form-grid-2">
+        <div class="form-group">
+          <label for="nc_email">Email</label>
+          <input id="nc_email" type="email" name="email" class="form-control" maxlength="255">
+        </div>
+        <div class="form-group">
+          <label for="nc_phone">Phone</label>
+          <input id="nc_phone" type="text" name="phone" class="form-control" maxlength="80">
+        </div>
+      </div>
+      <div class="form-group">
+        <label for="nc_address">Address</label>
+        <textarea id="nc_address" name="address" class="form-control" rows="2"></textarea>
+      </div>
+      <div class="form-group" style="margin-bottom:0;">
+        <label for="nc_notes">Notes</label>
+        <textarea id="nc_notes" name="notes" class="form-control" rows="2" placeholder="Billing preferences, courier notes, etc."></textarea>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button type="button" class="btn" onclick="document.getElementById('new-client-dialog').close()">Cancel</button>
+      <button type="submit" class="btn btn-primary">Create client</button>
+    </div>
+  </form>
+</dialog>
+{% endif %}
+{% endblock %}
+
+{% block footer_left %}<span>{{ client_rows|length }} client{% if client_rows|length != 1 %}s{% endif %}</span>{% endblock %}

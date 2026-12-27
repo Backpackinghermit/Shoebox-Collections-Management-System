@@ -21,7 +21,6 @@ from app.models import (
 )
 from app.services.audit_service import log_audit_event
 from app.services.object_service import (
-    _enforce_deaccession_transition,
     format_custom_field_value,
     list_custom_field_definitions,
     parse_custom_field_input,
@@ -53,6 +52,7 @@ BULK_EDITABLE_CORE_FIELDS: list[tuple[str, str, bool]] = [
     # (field_key, label, allow_clear)
     ("status", "Status", False),
     ("condition", "Condition", True),
+    ("client_reference", "Client Ref #", True),
     ("object_type", "Object type", True),
     ("maker", "Maker / culture", True),
     ("date_display", "Time Period / Circa", True),
@@ -190,26 +190,9 @@ def preview_bulk_edit(
                 find_text=find_text,
                 replace_text=replace_text,
             )
-            if field == "status":
-                new_clean = str(new_raw or "").strip()
-                old_clean = str(old_raw or "").strip()
-                if new_clean.lower() == "deaccessioned" and old_clean.lower() != "deaccessioned":
-                    raise ValueError(
-                        "Deaccessioning requires administrator confirmation via the Deaccession dialog "
-                        "and cannot be applied via bulk edit."
-                    )
-                if (
-                    old_clean.lower() == "deaccessioned"
-                    and new_clean.lower() != "deaccessioned"
-                    and user is not None
-                    and user.role != "admin"
-                ):
-                    raise ValueError(
-                        "Only administrators can restore a deaccessioned object to active status."
-                    )
-            elif field == "date_display":
+            if field == "date_display":
                 parse_date_years(new_raw)
-            elif new_raw not in (None, "") and (old_raw or "") != (new_raw or ""):
+            elif field != "status" and new_raw not in (None, "") and (old_raw or "") != (new_raw or ""):
                 from app.services.vocabulary_service import (
                     CUSTOM_FIELD_PREFIX,
                     validate_and_normalize_strict_vocabulary_value,
@@ -345,11 +328,7 @@ def apply_bulk_edit(
                 unchanged_count += 1
                 continue
 
-            if field == "status":
-                new_raw = _enforce_deaccession_transition(
-                    old_status=old_raw, new_status=str(new_raw or ""), user=user
-                )
-            elif new_raw not in (None, ""):
+            if field != "status" and new_raw not in (None, ""):
                 from app.services.vocabulary_service import (
                     CUSTOM_FIELD_PREFIX,
                     validate_and_normalize_strict_vocabulary_value,
@@ -487,11 +466,6 @@ def undo_bulk_edit(db: Session, *, batch_id: str, user: User) -> dict[str, Any]:
             else:
                 obj.date_start, obj.date_end = parse_date_years(old_val)
         elif field == "status":
-            if (
-                str(old_val or "").strip().lower() == "deaccessioned"
-                or str(obj.status or "").strip().lower() == "deaccessioned"
-            ) and user.role != "admin":
-                raise ValueError("Only administrators can modify deaccessioned status.")
             obj.status = old_val
         else:
             setattr(obj, field, old_val)

@@ -23,22 +23,23 @@ from app.config import AppConfig
 from app.models import (
     CollectionObject,
     ConditionReport,
+    CustodyReceipt,
     CustomFieldDefinition,
     CustomFieldValue,
-    ExhibitionObject,
     ImportJob,
     ImportJobRow,
     ImportMapping,
     ListItem,
-    LoanObject,
     Location,
     LocationHistory,
     ObjectDocument,
     ObjectImage,
+    TreatmentRecord,
     User,
     utcnow,
 )
 from app.services.audit_service import log_audit_event
+from app.services.client_service import get_or_create_client_by_name
 from app.services.export_service import sanitize_csv_cell
 from app.services.media_service import preview_rel_for_image, resolve_detected_image_format
 from app.services.object_service import (
@@ -48,8 +49,10 @@ from app.services.object_service import (
 )
 
 CORE_IMPORT_FIELDS: list[tuple[str, str, int | None]] = [
-    ("core:accession_number", "Accession # (Required)", 100),
-    ("core:accession_date", "Accession date", 30),
+    ("core:accession_number", "Object / Job # (Required)", 100),
+    ("core:accession_date", "Intake date", 30),
+    ("core:client_name", "Client", 200),
+    ("core:client_reference", "Client Ref #", 100),
     ("core:title", "Title (Required)", 255),
     ("core:object_type", "Object type", 120),
     ("core:maker", "Maker / culture", 255),
@@ -68,8 +71,10 @@ CORE_IMPORT_FIELDS: list[tuple[str, str, int | None]] = [
 ]
 
 CORE_FIELD_ALIASES: dict[str, list[str]] = {
-    "core:accession_number": ["accession", "accession number", "accession #", "acc no", "acc #", "object number", "object id", "catalog number", "id"],
-    "core:accession_date": ["accession date", "date accessioned", "acquisition date", "date acquired"],
+    "core:accession_number": ["accession", "accession number", "accession #", "acc no", "acc #", "object number", "object id", "job number", "job #", "catalog number", "id"],
+    "core:accession_date": ["accession date", "intake date", "date received", "date accessioned", "acquisition date", "date acquired"],
+    "core:client_name": ["client", "client name", "owner", "institution", "sender"],
+    "core:client_reference": ["client ref", "client reference", "client id", "owner id", "client accession"],
     "core:title": ["title", "name", "item title", "object title"],
     "core:object_type": ["object type", "object name", "category", "classification", "type"],
     "core:maker": ["maker", "creator", "artist", "author", "culture", "maker / culture", "manufacturer"],
@@ -1150,9 +1155,18 @@ def commit_import_session(
 
             if action == "create":
                 d_start, d_end = parse_date_years(core_in.get("date_display"))
+                client_id_val = None
+                raw_client_name = (core_in.get("client_name") or "").strip()
+                if raw_client_name:
+                    cl_obj = get_or_create_client_by_name(
+                        db, name=raw_client_name, user=user, auto_commit=False
+                    )
+                    client_id_val = cl_obj.id
                 obj = CollectionObject(
                     accession_number=core_in["accession_number"].strip(),
                     accession_date=row.get("accession_date_parsed"),
+                    client_id=client_id_val,
+                    client_reference=core_in.get("client_reference") or None,
                     title=core_in["title"].strip(),
                     object_type=core_in.get("object_type") or None,
                     description=core_in.get("description") or None,
@@ -1168,7 +1182,7 @@ def commit_import_session(
                     credit_line=core_in.get("credit_line") or None,
                     keywords=core_in.get("keywords") or None,
                     notes=core_in.get("notes") or None,
-                    status=core_in.get("status") or "In storage",
+                    status=core_in.get("status") or "Intake / Pending",
                     current_location_id=loc_id,
                     version=1,
                     created_at=now,
@@ -1257,6 +1271,7 @@ def commit_import_session(
                 prior_core = json.loads(prior_snapshot)["core"]
 
                 updatable_fields = [
+                    "client_reference",
                     "title",
                     "object_type",
                     "description",
@@ -1272,6 +1287,12 @@ def commit_import_session(
                     "notes",
                     "status",
                 ]
+                raw_client_name = (core_in.get("client_name") or "").strip()
+                if raw_client_name:
+                    cl_obj = get_or_create_client_by_name(
+                        db, name=raw_client_name, user=user, auto_commit=False
+                    )
+                    obj.client_id = cl_obj.id
                 if row.get("accession_date_parsed") is not None:
                     obj.accession_date = row["accession_date_parsed"]
                 for fname in updatable_fields:
@@ -1469,6 +1490,22 @@ def find_objects_edited_since_import(db: Session, job_id: int) -> list[Collectio
     ).all():
         crs_by_oid[oid].append(_as_utc(cr_at))
 
+    receipts_by_oid: dict[int, list[datetime | None]] = {oid: [] for oid in object_ids}
+    for oid, rec_at in db.execute(
+        select(CustodyReceipt.object_id, CustodyReceipt.created_at).where(
+            CustodyReceipt.object_id.in_(object_ids)
+        )
+    ).all():
+        receipts_by_oid[oid].append(_as_utc(rec_at))
+
+    treatments_by_oid: dict[int, list[datetime | None]] = {oid: [] for oid in object_ids}
+    for oid, tr_at in db.execute(
+        select(TreatmentRecord.object_id, TreatmentRecord.created_at).where(
+            TreatmentRecord.object_id.in_(object_ids)
+        )
+    ).all():
+        treatments_by_oid[oid].append(_as_utc(tr_at))
+
     parts_by_oid: dict[int, list[datetime | None]] = {oid: [] for oid in object_ids}
     for parent_oid, cr_at in db.execute(
         select(CollectionObject.parent_object_id, CollectionObject.created_at).where(
@@ -1510,6 +1547,8 @@ def find_objects_edited_since_import(db: Session, job_id: int) -> list[Collectio
                 has_new_img
                 or docs_by_oid[o.id]
                 or crs_by_oid[o.id]
+                or receipts_by_oid[o.id]
+                or treatments_by_oid[o.id]
                 or parts_by_oid[o.id]
                 or lists_by_oid[o.id]
             ):
@@ -1524,6 +1563,8 @@ def find_objects_edited_since_import(db: Session, job_id: int) -> list[Collectio
                 has_new_img
                 or _any_after(docs_by_oid[o.id])
                 or _any_after(crs_by_oid[o.id])
+                or _any_after(receipts_by_oid[o.id])
+                or _any_after(treatments_by_oid[o.id])
                 or _any_after(parts_by_oid[o.id])
                 or _any_after(lists_by_oid[o.id])
             ):
@@ -1573,20 +1614,6 @@ def undo_import_job(
             .order_by(ImportJobRow.id.desc())
         ).scalars().all()
     )
-
-    created_oids = [r.object_id for r in job_rows if r.operation == "created" and r.object_id is not None]
-    if created_oids:
-        exh_ref = db.execute(
-            select(func.count(ExhibitionObject.id)).where(ExhibitionObject.object_id.in_(created_oids))
-        ).scalar_one()
-        loan_ref = db.execute(
-            select(func.count(LoanObject.id)).where(LoanObject.object_id.in_(created_oids))
-        ).scalar_one()
-        if exh_ref > 0 or loan_ref > 0:
-            raise ValueError(
-                "Cannot automatically undo this import because one or more imported objects "
-                "have since been added to an exhibition or loan. Remove them from exhibitions/loans first."
-            )
 
     edited = find_objects_edited_since_import(db, job.id)
     if edited and not confirm_discard_edits:

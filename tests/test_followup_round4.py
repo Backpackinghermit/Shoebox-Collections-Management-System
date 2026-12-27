@@ -96,49 +96,20 @@ def test_no_inline_js_confirm_interpolation_and_apostrophe_xss_safety(
         assert "alert(1)" not in m.group(1)
         assert "Smith" not in m.group(1)
 
-    # Exhibition
-    r_exh = client.post(
-        "/exhibitions/new",
+    # Client delete confirmation safety
+    r_client = client.post(
+        "/clients/new",
         data={
             "name": payload,
-            "venue": "Main Hall",
-            "start_with": "empty",
+            "contact_person": "Alex Contact",
         },
         follow_redirects=False,
     )
-    assert r_exh.status_code == 303
-    exh_id = int(r_exh.headers["location"].split("id=")[1].split("&")[0])
-    exh_html = client.get(f"/exhibitions?id={exh_id}").text
-    assert "this.dataset.name" in exh_html
-    for m in re.finditer(r'onsubmit="([^"]*)"', exh_html):
-        assert "alert(1)" not in m.group(1)
-        assert "Smith" not in m.group(1)
-
-    # Loan + loan document
-    r_loan = client.post(
-        "/loans/new",
-        data={
-            "loan_number": payload,
-            "direction": "outgoing",
-            "counterparty_name": "County Archive",
-            "start_with": "empty",
-        },
-        follow_redirects=False,
-    )
-    assert r_loan.status_code == 303
-    loan_id = int(r_loan.headers["location"].split("/loans/")[1].split("?")[0])
-
-    r_ldoc = client.post(
-        f"/loans/{loan_id}/documents",
-        data={"title": payload},
-        files={"file": ("agreement.txt", io.BytesIO(b"loan agreement"), "text/plain")},
-        follow_redirects=False,
-    )
-    assert r_ldoc.status_code == 303
-    loan_html = client.get(f"/loans/{loan_id}?edit=1").text
-    assert "this.dataset.num" in loan_html
-    assert "this.dataset.title" in loan_html
-    for m in re.finditer(r'onsubmit="([^"]*)"', loan_html):
+    assert r_client.status_code == 303
+    client_id = int(r_client.headers["location"].split("/clients/")[1].split("?")[0])
+    client_html = client.get(f"/clients/{client_id}?edit=1").text
+    assert "this.dataset.name" in client_html
+    for m in re.finditer(r'onsubmit="([^"]*)"', client_html):
         assert "alert(1)" not in m.group(1)
         assert "Smith" not in m.group(1)
 

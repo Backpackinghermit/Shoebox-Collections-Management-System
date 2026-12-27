@@ -39,7 +39,7 @@ def _setup_catalog(client, app_instance, *, enable_vocab: bool = True):
             "maker": "Unknown, Ohio",
             "date_display": "1885",
             "medium": "Cotton, indigo dye",
-            "status": "In storage",
+            "status": "Intake / Pending",
             "current_location_id": str(vault_id),
         },
     )
@@ -52,7 +52,7 @@ def _setup_catalog(client, app_instance, *, enable_vocab: bool = True):
             "maker": "Smith Metalworks",
             "date_display": "1912",
             "medium": "Brass, glass",
-            "status": "On view",
+            "status": "In treatment",
             "current_location_id": str(gal_id),
         },
     )
@@ -65,30 +65,21 @@ def _setup_catalog(client, app_instance, *, enable_vocab: bool = True):
             "maker": "Ohio Pottery",
             "date_display": "1870–1878",
             "medium": "Stoneware clay",
-            "status": "In storage",
+            "status": "Intake / Pending",
             "condition": "Needs conservation",
             "current_location_id": str(vault_id),
         },
     )
-    r_chair = client.post(
+    client.post(
         "/objects/new",
         data={
             "accession_number": "1960.4",
             "title": "Retired Chair",
             "object_type": "Chair",
             "date_display": "1960",
-            "status": "In storage",
+            "status": "Completed / Returned",
         },
         follow_redirects=False,
-    )
-    chair_id = int(r_chair.headers["location"].split("/objects/")[1].split("?")[0])
-    assert (
-        client.post(
-            f"/objects/{chair_id}/deaccession",
-            data={"confirmation_text": "DEACCESSION", "reason": "Test deaccession"},
-            follow_redirects=False,
-        ).status_code
-        == 303
     )
 
 
@@ -137,14 +128,14 @@ def test_natural_language_search_and_interpreted_chips(client, app_instance):
     _setup_catalog(client, app_instance, enable_vocab=False)
 
     # Combined filler + decade + status phrase
-    r = client.get("/", params={"q": "show me quilts from the 1880s in storage"})
+    r = client.get("/", params={"q": "show me quilts from the 1880s intake"})
     assert r.status_code == 200
     assert "Indigo Cotton Quilt" in r.text
     assert "Brass Oil Lamp" not in r.text
     assert "Salt-Glazed Crock" not in r.text
     assert "Interpreted:" in r.text
     assert "1880–1889" in r.text
-    assert "In storage" in r.text
+    assert "Intake / Pending" in r.text
 
     # Before year
     r_before = client.get("/", params={"q": "before 1900"})
@@ -158,10 +149,10 @@ def test_natural_language_search_and_interpreted_chips(client, app_instance):
     assert "Brass Oil Lamp" not in r_cent.text
 
     # Negated status
-    r_not_view = client.get("/", params={"q": "not on view"})
-    assert "Indigo Cotton Quilt" in r_not_view.text
-    assert "Salt-Glazed Crock" in r_not_view.text
-    assert "Brass Oil Lamp" not in r_not_view.text
+    r_not_tx = client.get("/", params={"q": "not in treatment"})
+    assert "Indigo Cotton Quilt" in r_not_tx.text
+    assert "Salt-Glazed Crock" in r_not_tx.text
+    assert "Brass Oil Lamp" not in r_not_tx.text
 
     # Conservation cue
     r_cons = client.get("/", params={"q": "needs conservation"})
@@ -169,9 +160,10 @@ def test_natural_language_search_and_interpreted_chips(client, app_instance):
     assert "Indigo Cotton Quilt" not in r_cons.text
     assert "Brass Oil Lamp" not in r_cons.text
 
-    # Explicit deaccessioned search returns deaccessioned records
-    r_deacc = client.get("/", params={"q": "deaccessioned"})
-    assert "Retired Chair" in r_deacc.text
+    # Completed objects are excluded from Active Objects and found on /completed
+    assert "Retired Chair" not in client.get("/", params={"q": "Retired"}).text
+    r_comp = client.get("/completed", params={"q": "Retired"})
+    assert "Retired Chair" in r_comp.text
 
 
 def test_vocabulary_synonym_hierarchy_and_custom_field_search(client, app_instance):
@@ -254,10 +246,3 @@ def test_vocabulary_synonym_hierarchy_and_custom_field_search(client, app_instan
     r_cf = client.get("/", params={"q": "PRR"})
     assert "Brass Signal Lantern" in r_cf.text
     assert "Indigo Cotton Quilt" not in r_cf.text
-
-    # 5. Disabling vocabularies stops synonym expansion while keeping Boolean search working
-    client.post("/settings/features/vocabularies/toggle", data={"enabled": "false"})
-    r_off = client.get("/", params={"q": "bedcover"})
-    assert "Indigo Cotton Quilt" not in r_off.text
-    r_bool_off = client.get("/", params={"q": "indigo quilt"})
-    assert "Indigo Cotton Quilt" in r_bool_off.text

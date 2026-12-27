@@ -49,9 +49,9 @@ def test_reports_index_html_print_and_streaming_csv(client: TestClient) -> None:
     csv_rep = client.get("/reports/object_list/run?format=csv")
     assert csv_rep.status_code == 200
     assert "text/csv" in csv_rep.headers["content-type"]
-    assert "Accession #,Title" in csv_rep.text
-    assert "2026.50,Brass Sextant" in csv_rep.text
-    assert "2026.51,Wooden Chest" in csv_rep.text
+    assert "Object / Job #,Title,Client" in csv_rep.text
+    assert "2026.50,Brass Sextant," in csv_rep.text
+    assert "2026.51,Wooden Chest," in csv_rep.text
 
     # Missing photos report
     mp_rep = client.get("/reports/missing_photos/run?format=csv")

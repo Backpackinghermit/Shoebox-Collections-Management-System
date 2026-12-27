@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session, selectinload
 from app.models import CollectionObject, ObjectImage
 from app.services.export_service import sanitize_csv_cell
 from app.services.location_service import list_active_locations
-from app.services.object_service import DEFAULT_STATUS_OPTIONS
+from app.services.object_service import COMPLETED_STATUS, DEFAULT_STATUS_OPTIONS
 
 
 @dataclass(frozen=True)
@@ -104,16 +104,19 @@ def _location_choices(db: Session) -> list[tuple[str, str]]:
 
 
 def _status_choices(_db: Session) -> list[tuple[str, str]]:
-    return [("", "All active statuses")] + [(s, s) for s in DEFAULT_STATUS_OPTIONS] + [("Deaccessioned", "Deaccessioned")]
+    return [("", "All active statuses")] + [(s, s) for s in DEFAULT_STATUS_OPTIONS]
 
 
 def _run_object_list_report(
     db: Session, params: dict[str, str]
 ) -> tuple[list[str], Iterator[list[Any]]]:
-    headers = ["Accession #", "Title", "Maker", "Time Period", "Status", "Condition", "Location"]
+    headers = ["Object / Job #", "Title", "Client", "Maker", "Time Period", "Status", "Condition", "Location"]
     stmt = (
         select(CollectionObject)
-        .options(selectinload(CollectionObject.current_location))
+        .options(
+            selectinload(CollectionObject.current_location),
+            selectinload(CollectionObject.client),
+        )
         .order_by(CollectionObject.accession_number.asc(), CollectionObject.id.asc())
     )
     loc_id = (params.get("location_id") or "").strip()
@@ -123,13 +126,14 @@ def _run_object_list_report(
     if status_val:
         stmt = stmt.where(CollectionObject.status == status_val)
     else:
-        stmt = stmt.where(CollectionObject.status != "Deaccessioned")
+        stmt = stmt.where(CollectionObject.status != COMPLETED_STATUS)
 
     def _iter_rows() -> Iterator[list[Any]]:
         for obj in db.execute(stmt).scalars():
             yield [
                 obj.accession_number,
                 obj.title,
+                obj.client.name if obj.client else "",
                 obj.maker or "",
                 obj.date_display or "",
                 obj.status,
@@ -164,7 +168,7 @@ def _run_missing_photos_report(
         select(CollectionObject)
         .options(selectinload(CollectionObject.current_location))
         .where(
-            CollectionObject.status != "Deaccessioned",
+            CollectionObject.status != COMPLETED_STATUS,
             CollectionObject.id.not_in(has_img_subq),
         )
         .order_by(CollectionObject.accession_number.asc())

@@ -16,7 +16,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import AppConfig
-from app.models import CollectionObject, ConditionReport, ObjectDocument, ObjectImage, User
+from app.models import CollectionObject, ConditionReport, CustodyReceipt, ObjectDocument, ObjectImage, TreatmentRecord, User
 from app.services.audit_service import log_audit_event
 
 logger = logging.getLogger(__name__)
@@ -450,6 +450,8 @@ def add_object_document(
     title: str | None,
     doc_type: str | None,
     condition_report_id: int | None = None,
+    custody_receipt_id: int | None = None,
+    treatment_record_id: int | None = None,
     user: User | None = None,
     auto_commit: bool = True,
 ) -> ObjectDocument:
@@ -463,6 +465,26 @@ def add_object_document(
         ).scalar_one_or_none()
         if cr is None:
             raise ValueError("Selected condition report does not belong to this object.")
+
+    if custody_receipt_id is not None:
+        rec = db.execute(
+            select(CustodyReceipt).where(
+                CustodyReceipt.id == custody_receipt_id,
+                CustodyReceipt.object_id == obj.id,
+            )
+        ).scalar_one_or_none()
+        if rec is None:
+            raise ValueError("Selected custody receipt does not belong to this object.")
+
+    if treatment_record_id is not None:
+        tr = db.execute(
+            select(TreatmentRecord).where(
+                TreatmentRecord.id == treatment_record_id,
+                TreatmentRecord.object_id == obj.id,
+            )
+        ).scalar_one_or_none()
+        if tr is None:
+            raise ValueError("Selected treatment record does not belong to this object.")
 
     safe_orig = _sanitize_filename(filename, fallback="document.bin")
     unique_id = uuid.uuid4().hex[:12]
@@ -515,6 +537,8 @@ def add_object_document(
         file_size=file_size,
         sha256=sha256,
         condition_report_id=condition_report_id,
+        custody_receipt_id=custody_receipt_id,
+        treatment_record_id=treatment_record_id,
         uploaded_by=user.id if user else None,
     )
     db.add(doc)
@@ -543,6 +567,8 @@ async def add_object_document_from_upload(
     title: str | None,
     doc_type: str | None,
     condition_report_id: int | None = None,
+    custody_receipt_id: int | None = None,
+    treatment_record_id: int | None = None,
     user: User | None = None,
     auto_commit: bool = True,
 ) -> ObjectDocument:
@@ -563,6 +589,8 @@ async def add_object_document_from_upload(
             title=title,
             doc_type=doc_type,
             condition_report_id=condition_report_id,
+            custody_receipt_id=custody_receipt_id,
+            treatment_record_id=treatment_record_id,
             user=user,
             auto_commit=auto_commit,
         )

@@ -16,7 +16,6 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models import User
-from app.modules import MODULE_PRESETS, detect_active_preset, get_enabled_modules
 from app.security import create_user_session, get_db, require_admin
 from app.services.audit_service import log_audit_event
 from app.services.backup_service import (
@@ -39,37 +38,29 @@ from app.services.location_service import (
     update_location,
 )
 from app.services.network_service import ensure_self_signed_cert, get_network_panel_context
-from app.services.object_service import (
-    create_custom_field_definition,
-    list_deaccessioned_objects,
-    update_object_status_inline,
-)
+from app.services.object_service import create_custom_field_definition
 from app.services.settings_service import (
-    apply_feature_preset,
     create_user_account,
     delete_custom_field_definition,
-    erase_module_data_with_backup,
     list_custom_fields_with_usage,
-    list_feature_rows_for_settings,
     list_users,
     reorder_custom_field_definition,
     reset_user_password,
-    toggle_feature_module,
     update_backup_schedule_settings,
     update_custom_field_definition,
     update_general_and_network_settings,
     update_user_account,
 )
-from app.services.setup_service import get_setting, is_setup_completed
+from app.services.setup_service import get_setting, get_studio_profile, is_setup_completed
 
 router = APIRouter()
 
 _SAFE_BACKUP_FILENAME_RE = re.compile(r"^collections_[A-Za-z0-9_.-]+\.zip$")
 
 SETTINGS_MESSAGES: dict[str, str] = {
-    "general_saved": "General and network settings saved.",
+    "general_saved": "Studio profile and network settings saved.",
     "general_restart": "Settings saved. Restart the application for network bind, port, or HTTPS changes to take effect.",
-    "cert_generated": "Self-signed HTTPS certificate generated in your collection data folder.",
+    "cert_generated": "Self-signed HTTPS certificate generated in your data folder.",
     "user_created": "User account created.",
     "user_updated": "User account updated.",
     "password_reset": "Password reset and active sessions refreshed.",
@@ -80,13 +71,9 @@ SETTINGS_MESSAGES: dict[str, str] = {
     "location_created": "Location added to hierarchy.",
     "location_updated": "Location updated.",
     "location_deleted": "Unused location deleted.",
-    "feature_toggled": "Feature visibility updated. Stored records and backups remain intact.",
-    "preset_applied": "Feature preset applied. Hidden module records and backups remain intact.",
-    "module_erased": "Automatic safety backup created and module records permanently erased.",
     "schedule_saved": "Backup schedule and retention settings saved.",
     "folder_backup_done": "Backup archive saved to your configured backup folder.",
-    "restored": "Collection database and media files restored from backup archive.",
-    "obj_restored": "Object restored to the active collection (In storage).",
+    "restored": "Database and media files restored from backup archive.",
     "deleted": "Object permanently deleted.",
 }
 
@@ -101,8 +88,7 @@ def _base_settings_ctx(
 ) -> dict[str, Any]:
     return {
         "current_user": current_user,
-        "institution_name": get_setting(db, "institution_name", "Collections"),
-        "enabled_modules": get_enabled_modules(db),
+        "institution_name": get_setting(db, "institution_name", "Shoebox Conservation"),
         "hide_tabs": True,
         "settings_section": section,
         "last_backup_label": get_setting(db, "last_backup_at", "Not yet run"),
@@ -139,6 +125,7 @@ def settings_general_page(
         {
             **_base_settings_ctx(db, current_user, section="general", msg=msg, err=err),
             "net": net_ctx,
+            "studio": get_studio_profile(db),
             "backup_frequency": get_setting(db, "backup_frequency", "daily"),
         },
     )
@@ -148,6 +135,14 @@ def settings_general_page(
 def save_general_settings_route(
     request: Request,
     institution_name: str = Form(...),
+    studio_address: str = Form(""),
+    studio_phone: str = Form(""),
+    studio_email: str = Form(""),
+    studio_website: str = Form(""),
+    studio_accent_color: str = Form("#2f7a68"),
+    default_dropoff_terms: str = Form(""),
+    default_return_terms: str = Form(""),
+    default_proposal_terms: str = Form(""),
     lan_enabled: str | None = Form(None),
     port: int = Form(8000),
     preferred_lan_ip: str = Form(""),
@@ -161,6 +156,14 @@ def save_general_settings_route(
             db,
             request.app.state.config,
             institution_name=institution_name,
+            studio_address=studio_address,
+            studio_phone=studio_phone,
+            studio_email=studio_email,
+            studio_website=studio_website,
+            studio_accent_color=studio_accent_color,
+            default_dropoff_terms=default_dropoff_terms,
+            default_return_terms=default_return_terms,
+            default_proposal_terms=default_proposal_terms,
             lan_enabled=(lan_enabled == "true"),
             port=port,
             preferred_lan_ip=preferred_lan_ip,
@@ -493,98 +496,7 @@ def delete_location_settings_route(
 
 
 # ---------------------------------------------------------------------------
-# 4. Features (Module Visibility Toggles & Advanced Erase) (/settings/features)
-# ---------------------------------------------------------------------------
-
-
-@router.get("/settings/features", response_class=HTMLResponse)
-def settings_features_page(
-    request: Request,
-    msg: str = "",
-    err: str = "",
-    db: Session = Depends(get_db),
-    current_user: User = Depends(require_admin),
-):
-    if not is_setup_completed(db):
-        return RedirectResponse(url="/setup", status_code=303)
-
-    base_ctx = _base_settings_ctx(db, current_user, section="features", msg=msg, err=err)
-    active_preset = detect_active_preset(base_ctx["enabled_modules"], MODULE_PRESETS)
-    return request.app.state.templates.TemplateResponse(
-        request,
-        "settings/features.html",
-        {
-            **base_ctx,
-            "feature_rows": list_feature_rows_for_settings(db),
-            "module_presets": MODULE_PRESETS,
-            "active_preset": active_preset,
-        },
-    )
-
-
-@router.post("/settings/features/preset/{preset_key}")
-def apply_feature_preset_route(
-    preset_key: str,
-    acknowledge_warnings: str | None = Form(None),
-    db: Session = Depends(get_db),
-    current_user: User = Depends(require_admin),
-):
-    try:
-        apply_feature_preset(
-            db,
-            preset_key=preset_key,
-            acknowledge_warnings=(acknowledge_warnings == "true"),
-            actor=current_user,
-        )
-    except (LookupError, ValueError) as exc:
-        return _redirect_with_error("/settings/features", exc)
-    return RedirectResponse(url="/settings/features?msg=preset_applied", status_code=303)
-
-
-@router.post("/settings/features/{module_key}/toggle")
-def toggle_feature_route(
-    module_key: str,
-    enabled: str = Form("false"),
-    acknowledge_warnings: str | None = Form(None),
-    db: Session = Depends(get_db),
-    current_user: User = Depends(require_admin),
-):
-    try:
-        toggle_feature_module(
-            db,
-            module_key=module_key,
-            enabled=(enabled.lower() == "true"),
-            acknowledge_warnings=(acknowledge_warnings == "true"),
-            actor=current_user,
-        )
-    except (LookupError, ValueError) as exc:
-        return _redirect_with_error("/settings/features", exc)
-    return RedirectResponse(url="/settings/features?msg=feature_toggled", status_code=303)
-
-
-@router.post("/settings/features/{module_key}/erase")
-def erase_feature_module_data_route(
-    request: Request,
-    module_key: str,
-    confirmation_text: str = Form(""),
-    db: Session = Depends(get_db),
-    current_user: User = Depends(require_admin),
-):
-    try:
-        erase_module_data_with_backup(
-            db,
-            request.app.state.config,
-            module_key=module_key,
-            confirmation_text=confirmation_text,
-            actor=current_user,
-        )
-    except (LookupError, ValueError) as exc:
-        return _redirect_with_error("/settings/features", exc)
-    return RedirectResponse(url="/settings/features?msg=module_erased", status_code=303)
-
-
-# ---------------------------------------------------------------------------
-# 5. Backup & Restore (/settings/backup)
+# 4. Backup & Restore (/settings/backup)
 # ---------------------------------------------------------------------------
 
 
@@ -596,40 +508,6 @@ def browse_backup_folders_route(
 ):
     """Return host directories and mounted external drives for the backup folder picker."""
     return browse_host_directories(request.app.state.config, path_raw=path)
-
-
-@router.get("/settings/deaccessioned", response_class=HTMLResponse)
-def settings_deaccessioned_page(
-    request: Request,
-    msg: str = "",
-    err: str = "",
-    db: Session = Depends(get_db),
-    current_user: User = Depends(require_admin),
-):
-    if not is_setup_completed(db):
-        return RedirectResponse(url="/setup", status_code=303)
-
-    return request.app.state.templates.TemplateResponse(
-        request,
-        "settings/deaccessioned.html",
-        {
-            **_base_settings_ctx(db, current_user, section="deaccessioned", msg=msg, err=err),
-            "deaccessioned_objects": list_deaccessioned_objects(db),
-        },
-    )
-
-
-@router.post("/settings/deaccessioned/{object_id}/restore")
-def restore_deaccessioned_object_route(
-    object_id: int,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(require_admin),
-):
-    try:
-        update_object_status_inline(db, object_id=object_id, new_status="In storage", user=current_user)
-    except (LookupError, ValueError) as exc:
-        return _redirect_with_error("/settings/deaccessioned", exc)
-    return RedirectResponse(url="/settings/deaccessioned?msg=obj_restored", status_code=303)
 
 
 @router.post("/settings/fs/pick")

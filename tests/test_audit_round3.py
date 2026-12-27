@@ -17,8 +17,6 @@ from app.main import create_app
 from app.models import (
     CollectionObject,
     CustomFieldDefinition,
-    Loan,
-    LoanObject,
     User,
     UserSession,
     Vocabulary,
@@ -357,51 +355,19 @@ def test_strict_vocabulary_enforcement_and_custom_field_delete_unlink(
         assert db.get(Vocabulary, rv_id).target_field is None
 
 
-def test_disabled_accessions_post_routes_return_404(client: TestClient, app_instance) -> None:
-    _bootstrap(client, app_instance)
-    assert client.post("/settings/features/accessions/toggle", data={"enabled": "false"}).status_code == 303
-    for path in (
-        "/accessions/1/objects/add",
-        "/accessions/1/objects/new",
-        "/accessions/1/add-object",
-        "/accessions/1/remove-object/1",
-        "/accessions/1/delete",
-    ):
-        assert client.post(path, data={"object_id": "1", "accession_number": "X", "title": "T"}).status_code == 404
-
-
-def test_feature_preset_blocks_hiding_active_loans_without_confirmation(client: TestClient, app_instance) -> None:
-    _bootstrap(client, app_instance)
-    with app_instance.state.session_factory() as db:
-        loan = Loan(loan_number="L-2026-500", direction="outgoing", counterparty_name="Museum B", status="active")
-        db.add(loan)
-        db.flush()
-        db.add(LoanObject(loan_id=loan.id, object_id=1)) if db.get(CollectionObject, 1) else None
-        db.commit()
-
-    blocked = client.post("/settings/features/preset/simple")
-    assert blocked.status_code == 303
-    assert "err=" in blocked.headers["location"]
-    assert "active+loan" in blocked.headers["location"].lower()
-
-    allowed = client.post("/settings/features/preset/simple", data={"acknowledge_warnings": "true"})
-    assert allowed.status_code == 303
-    assert "msg=preset_applied" in allowed.headers["location"]
-
-
 def test_setup_wizard_preserves_presets_and_handles_unwritable_backup_dir(client: TestClient, tmp_path: Path) -> None:
-    # Short password returns 400 and still renders preset cards
+    # Short password returns 400 and still renders studio setup fields
     r_short = client.post(
         "/setup",
         data={
-            "institution_name": "Mini Museum",
+            "institution_name": "Mini Studio",
             "admin_username": "admin",
             "admin_display_name": "Admin",
             "admin_password": "short",
         },
     )
     assert r_short.status_code == 400
-    assert "Simple catalog" in r_short.text
+    assert "Studio / Practice name" in r_short.text
 
     # Existing regular file passed as backup_dir triggers OSError -> 400 (not 500)
     blocker = tmp_path / "not_a_dir"

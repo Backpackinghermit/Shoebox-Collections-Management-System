@@ -5,7 +5,7 @@
 <main style="background:var(--surface);flex:1;padding:20px 24px 40px;">
   <div style="max-width:860px;margin:0 auto;">
     <div style="display:flex;align-items:center;gap:10px;margin-bottom:16px;">
-      <a href="/">All Objects</a>
+      <a href="/">Active Objects</a>
       <span style="color:var(--text-secondary);">/</span>
       <span>Add object</span>
     </div>
@@ -19,12 +19,33 @@
     <form method="post" action="/objects/new" enctype="multipart/form-data" class="card">
       <div class="form-grid-2">
         <div class="form-group">
-          <label for="accession_number">Accession / Object # *</label>
-          <input id="accession_number" type="text" name="accession_number" class="form-control mono" required maxlength="100" value="{{ form_data.get('accession_number') or '' }}" placeholder="e.g. 2026.004.001">
+          <label for="accession_number">Object / Job # *</label>
+          <input id="accession_number" type="text" name="accession_number" class="form-control mono" required maxlength="100" value="{{ form_data.get('accession_number') or '' }}" placeholder="e.g. 2026-004">
         </div>
         <div class="form-group">
-          <label for="accession_date">Accession date</label>
+          <label for="accession_date">Intake date</label>
           <input id="accession_date" type="date" name="accession_date" class="form-control" value="{{ form_data.get('accession_date') or '' }}">
+        </div>
+      </div>
+
+      <div class="form-grid-2">
+        <div class="form-group">
+          <label for="client_id">Client</label>
+          <select id="client_id" name="client_id" class="form-control">
+            <option value="">— No client linked —</option>
+            {% set cur_cl = (form_data.get('client_id') or '')|string %}
+            {% for cl in clients %}
+            <option value="{{ cl.id }}" {% if cur_cl == (cl.id|string) %}selected{% endif %}>{{ cl.name }}</option>
+            {% endfor %}
+          </select>
+          <div style="margin-top:6px;">
+            <label for="new_client_name" style="font-size:12px;color:var(--text-secondary);font-weight:400;">Or add a new client by name</label>
+            <input id="new_client_name" type="text" name="new_client_name" class="form-control" maxlength="200" value="{{ form_data.get('new_client_name') or '' }}" placeholder="e.g. Jane Smith">
+          </div>
+        </div>
+        <div class="form-group">
+          <label for="client_reference">Client Ref / Accession #</label>
+          <input id="client_reference" type="text" name="client_reference" class="form-control mono" maxlength="100" value="{{ form_data.get('client_reference') or '' }}" placeholder="Optional institutional ID">
         </div>
       </div>
 
@@ -32,7 +53,7 @@
         <div class="form-group">
           <label for="status">Status</label>
           <select id="status" name="status" class="form-control">
-            {% set cur_st = form_data.get('status') or 'In storage' %}
+            {% set cur_st = form_data.get('status') or 'Intake / Pending' %}
             {% for st in status_options %}
             <option value="{{ st }}" {% if cur_st == st %}selected{% endif %}>{{ st }}</option>
             {% endfor %}

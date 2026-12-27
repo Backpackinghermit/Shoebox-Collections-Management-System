@@ -15,10 +15,9 @@ import zipfile
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 
-from app.models import CollectionObject, Exhibition, Loan, User
+from app.models import Client, CollectionObject, User
 from app.services.backup_service import create_downloadable_backup
-from app.services.exhibition_service import ExhibitionLockError, create_exhibition, update_exhibition
-from app.services.loan_service import LoanLockError, create_loan, update_loan
+from app.services.client_service import ClientLockError, create_client, update_client
 from app.services.location_service import create_location, move_object_location
 from app.services.object_service import OptimisticLockError, create_object, query_objects, update_object
 from scripts.benchmark_20k import run_benchmark
@@ -129,38 +128,95 @@ def test_accessibility_landmarks_labels_aria_contrast_and_zero_external_assets(
     assert login_doc.has_main and login_doc.has_h1 and not login_doc.external_urls
     client.post("/login", data={"username": "admin", "password": "admin-password-123"})
 
-    # Seed 1 custom field column, 1 object, 1 exhibition, and 1 loan so every table & detail view renders
+    # Seed 1 custom field column, 1 object, and 1 client so every table & detail view renders
     client.post(
         "/settings/fields/custom/create",
         data={"label": "Archive Box", "field_type": "text", "show_in_table": "true"},
     )
+    cl_r = client.post(
+        "/clients/new",
+        data={"name": "Town Library", "contact_person": "J. Doe", "email": "jdoe@library.example"},
+    )
+    cid = int(cl_r.headers["location"].split("/clients/")[1].split("?")[0])
     obj_r = client.post(
         "/objects/new",
-        data={"accession_number": "2026.010.001", "title": "Woven Ash Basket", "date_display": "1912"},
+        data={
+            "accession_number": "2026.010.001",
+            "title": "Woven Ash Basket",
+            "date_display": "1912",
+            "client_id": str(cid),
+        },
     )
     oid = int(obj_r.headers["location"].split("/objects/")[1].split("?")[0])
-    client.post("/exhibitions/new", data={"name": "Woodland Basketry", "venue": "Main Hall"})
-    loan_r = client.post(
-        "/loans/new",
-        data={"loan_number": "L-2026-100", "direction": "outgoing", "counterparty_name": "Town Library"},
+    cr_r = client.post(
+        f"/objects/{oid}/condition-reports/new",
+        data={"overall_condition": "Good", "summary_notes": "Audit baseline"},
     )
-    lid = int(loan_r.headers["location"].split("/loans/")[1].split("?")[0])
+    assert cr_r.status_code == 303
+    cond_html = client.get(f"/objects/{oid}?tab=condition").text
+    rep_id = int(re.search(r'id="cr-(\d+)"', cond_html).group(1))  # type: ignore[union-attr]
+
+    rec_r = client.post(
+        f"/objects/{oid}/receipts/new",
+        data={
+            "receipt_type": "dropoff",
+            "receipt_number": "DO-2026-AUDIT-1",
+            "receipt_date": "2026-12-26",
+            "status": "final",
+            "after_save": "finish",
+        },
+        follow_redirects=False,
+    )
+    assert rec_r.status_code == 303
+    cust_html = client.get(f"/objects/{oid}?tab=custody").text
+    rec_id = int(re.search(r'id="rec-(\d+)"', cust_html).group(1))  # type: ignore[union-attr]
+
+    tp_r = client.post(
+        f"/objects/{oid}/treatments/new",
+        data={
+            "record_type": "proposal",
+            "record_data_json": '{"lh":["Pinecone County Archive","","","",""],"ac":"#2f7a68","s":[],"p":[]}',
+            "title": "Treatment Proposal & Authorization",
+            "status": "final",
+            "after_save": "finish",
+            "authorization_status": "pending",
+            "include_signatures": "true",
+        },
+        follow_redirects=False,
+    )
+    assert tp_r.status_code == 303
+    tr_html = client.get(f"/objects/{oid}?tab=treatment").text
+    tr_id = int(re.search(r'id="tr-(\d+)"', tr_html).group(1))  # type: ignore[union-attr]
 
     pages_to_audit = [
         "/",
         "/?sort=date&dir=desc",
+        "/completed",
+        "/clients",
+        f"/clients/{cid}",
+        f"/clients/{cid}?edit=1",
         "/objects/new",
         f"/objects/{oid}",
         f"/objects/{oid}?edit=1",
-        "/exhibitions",
-        "/loans",
-        f"/loans/{lid}",
+        f"/objects/{oid}?tab=custody",
+        f"/objects/{oid}/receipts/new?type=dropoff",
+        f"/objects/{oid}/receipts/new?type=return",
+        f"/objects/{oid}/receipts/{rec_id}/edit",
+        f"/objects/{oid}?tab=condition",
+        f"/objects/{oid}?tab=treatment",
+        f"/objects/{oid}/treatments/new?type=proposal",
+        f"/objects/{oid}/treatments/new?type=report",
+        f"/objects/{oid}/treatments/{tr_id}/edit",
+        f"/objects/{oid}?tab=documents",
+        f"/objects/{oid}/condition-reports/builder",
+        f"/objects/{oid}/condition-reports/{rep_id}/edit",
         "/recent",
         "/profile",
         "/settings",
         "/settings/users",
         "/settings/fields",
-        "/settings/features",
+        "/settings/locations",
+        "/vocabularies",
         "/settings/import-export",
         "/settings/backup",
     ]
@@ -190,6 +246,18 @@ def test_accessibility_landmarks_labels_aria_contrast_and_zero_external_assets(
             assert any(th.get("aria-sort") == "descending" for th in doc.th_tags)
             assert all(th.get("scope") == "col" for th in doc.th_tags)
             assert doc.aria_current_count >= 2  # active top tab + active sidebar view
+
+    # Standalone Print / PDF views check (no site chrome skip link needed, still <main> + <h1> + offline)
+    for print_url in (
+        f"/objects/{oid}/condition-reports/{rep_id}/print",
+        f"/objects/{oid}/receipts/{rec_id}/print",
+        f"/objects/{oid}/treatments/{tr_id}/print",
+    ):
+        print_resp = client.get(print_url)
+        assert print_resp.status_code == 200
+        print_doc = _AccessibilityHTMLInspector()
+        print_doc.feed(print_resp.text)
+        assert print_doc.has_main and print_doc.has_h1 and not print_doc.external_urls
 
     # 2. Verify CSS color tokens meet WCAG 2.1 AA (>= 4.5:1) and CSS has zero external @import / url(http...)
     css_path = Path(__file__).resolve().parent.parent / "app" / "static" / "css" / "app.css"
@@ -352,15 +420,8 @@ def test_concurrent_optimistic_locking_contention_objects_exhibitions_and_loans(
             data={"accession_number": "LOCK.001", "title": "Initial Title"},
             user=admin,
         )
-        exh = create_exhibition(db, name="Initial Show", venue="Hall A", user=admin)
-        loan = create_loan(
-            db,
-            loan_number_raw="L-LOCK-01",
-            direction="outgoing",
-            counterparty_name="Partner Museum",
-            user=admin,
-        )
-        oid, eid, lid = obj.id, exh.id, loan.id
+        cl = create_client(db, name="Initial Client", user=admin)
+        oid, cid = obj.id, cl.id
 
     # 1. True simultaneous 2-thread race on CollectionObject (version=1) synchronized via Barrier
     barrier = threading.Barrier(2)
@@ -396,64 +457,33 @@ def test_concurrent_optimistic_locking_contention_objects_exhibitions_and_loans(
         refreshed_obj = db.get(CollectionObject, oid)
         assert refreshed_obj is not None and refreshed_obj.version == 2
 
-    # 2. True simultaneous 2-thread race on Exhibition (version=1)
-    exh_barrier = threading.Barrier(2)
-    exh_outcomes: list[str] = []
+    # 2. True simultaneous 2-thread race on Client (version=1)
+    cl_barrier = threading.Barrier(2)
+    cl_outcomes: list[str] = []
 
-    def race_exhibition_edit(idx: int) -> None:
+    def race_client_edit(idx: int) -> None:
         with sf() as s:
             actor = s.get(User, admin_id)
             assert actor is not None
-            _ = s.get(Exhibition, eid)
-            exh_barrier.wait(timeout=5.0)
+            _ = s.get(Client, cid)
+            cl_barrier.wait(timeout=5.0)
             try:
-                update_exhibition(
+                update_client(
                     s,
-                    exhibition_id=eid,
+                    client_id=cid,
                     expected_version=1,
-                    name=f"Show Edit {idx}",
-                    venue="Hall B",
+                    name=f"Client Edit {idx}",
                     user=actor,
                 )
-                exh_outcomes.append("won")
-            except ExhibitionLockError:
-                exh_outcomes.append("conflict")
+                cl_outcomes.append("won")
+            except ClientLockError:
+                cl_outcomes.append("conflict")
 
     with ThreadPoolExecutor(max_workers=2) as pool:
-        for fut in (pool.submit(race_exhibition_edit, 1), pool.submit(race_exhibition_edit, 2)):
+        for fut in (pool.submit(race_client_edit, 1), pool.submit(race_client_edit, 2)):
             fut.result()
 
-    assert sorted(exh_outcomes) == ["conflict", "won"]
-
-    # 3. True simultaneous 2-thread race on Loan (version=1)
-    loan_barrier = threading.Barrier(2)
-    loan_outcomes: list[str] = []
-
-    def race_loan_edit(idx: int) -> None:
-        with sf() as s:
-            actor = s.get(User, admin_id)
-            assert actor is not None
-            _ = s.get(Loan, lid)
-            loan_barrier.wait(timeout=5.0)
-            try:
-                update_loan(
-                    s,
-                    loan_id=lid,
-                    expected_version=1,
-                    loan_number_raw="L-LOCK-01",
-                    direction="outgoing",
-                    counterparty_name=f"Partner Edit {idx}",
-                    user=actor,
-                )
-                loan_outcomes.append("won")
-            except LoanLockError:
-                loan_outcomes.append("conflict")
-
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        for fut in (pool.submit(race_loan_edit, 1), pool.submit(race_loan_edit, 2)):
-            fut.result()
-
-    assert sorted(loan_outcomes) == ["conflict", "won"]
+    assert sorted(cl_outcomes) == ["conflict", "won"]
 
 
 def test_usability_polish_11_edits(client: TestClient, app_instance) -> None:
@@ -528,7 +558,7 @@ def test_usability_polish_11_edits(client: TestClient, app_instance) -> None:
         == 303
     )
     home = client.get("/")
-    assert "Accession date" in home.text
+    assert "Intake date" in home.text
     assert "2026-05-14" in home.text
     assert "Condition" in home.text
 
@@ -576,39 +606,23 @@ def test_admin_only_typed_delete_and_deaccession_workflow(client: TestClient, ap
     edit_page = client.get(f"/objects/{oid}?edit=1").text
     assert "Delete object" not in edit_page
 
-    # Regular user gets 403 on permanent delete, deaccession, and Settings -> Deaccessioned, and never sees Advanced tab
+    # Regular user gets 403 on permanent delete and never sees the admin delete card on History tab
     with TestClient(app_instance, follow_redirects=False) as staff:
         staff.post("/login", data={"username": "staff1", "password": "staff-password-123"})
-        assert "tab=advanced" not in staff.get(f"/objects/{oid}").text
-        assert staff.post(f"/objects/{oid}/deaccession", data={"confirmation_text": "DEACCESSION"}).status_code == 403
+        assert "Permanently delete object" not in staff.get(f"/objects/{oid}?tab=history").text
         assert staff.post(f"/objects/{oid}/delete", data={"confirm_accession": "1940.008.002"}).status_code == 403
-        assert staff.get("/settings/deaccessioned").status_code == 403
 
-    # Direct inline status change to Deaccessioned is rejected without typed confirmation
-    bad_st = client.post(f"/objects/{oid}/status", data={"status": "Deaccessioned"})
-    assert "err=" in bad_st.headers["location"]
-
-    # Wrong typed confirmation for deaccession is rejected
-    bad_deacc = client.post(f"/objects/{oid}/deaccession", data={"confirmation_text": "nope"})
-    assert "err=" in bad_deacc.headers["location"]
-
-    # Exact typed DEACCESSION succeeds, hides object from All Objects, and lists it in Settings -> Deaccessioned
-    ok_deacc = client.post(
-        f"/objects/{oid}/deaccession",
-        data={"confirmation_text": "DEACCESSION", "reason": "Board vote 2026"},
-    )
-    assert ok_deacc.headers["location"] == "/?msg=deaccessioned"
+    # Marking Completed / Returned moves the object from Active Objects (/) to Completed (/completed)
+    ok_comp = client.post(f"/objects/{oid}/status", data={"status": "Completed / Returned"})
+    assert ok_comp.status_code == 303
     assert "Deaccession Candidate" not in client.get("/").text
+    assert "Deaccession Candidate" in client.get("/completed").text
 
-    deacc_page = client.get("/settings/deaccessioned")
-    assert deacc_page.status_code == 200
-    assert "1940.008.002" in deacc_page.text and "Deaccession Candidate" in deacc_page.text
-
-    # Admin can restore from Settings -> Deaccessioned back to active All Objects
-    assert client.post(f"/settings/deaccessioned/{oid}/restore").status_code == 303
+    # Reopening moves it back to Active Objects (/)
+    assert client.post(f"/objects/{oid}/status", data={"status": "In treatment"}).status_code == 303
     assert "Deaccession Candidate" in client.get("/").text
 
-    # Admin permanent delete requires exact Accession # confirmation
+    # Admin permanent delete requires exact Object / Job # confirmation
     bad_del = client.post(f"/objects/{oid}/delete", data={"confirm_accession": "WRONG"})
     assert "err=" in bad_del.headers["location"]
     ok_del = client.post(f"/objects/{oid}/delete", data={"confirm_accession": "1940.008.002"})

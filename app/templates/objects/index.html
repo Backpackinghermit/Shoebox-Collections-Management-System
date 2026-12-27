@@ -1,10 +1,10 @@
 {% extends "base.html" %}
-{% block title %}All Objects — {{ institution_name or "Collections" }}{% endblock %}
+{% block title %}{{ 'Completed Objects' if is_completed_view else 'Active Objects' }} — {{ institution_name or "Shoebox" }}{% endblock %}
 
 {% block content %}
 <div class="workspace-main">
-  <aside class="sidebar" aria-label="Saved views">
-    {% if current_user.role != 'viewer' %}
+  <aside class="sidebar" aria-label="Workflow views">
+    {% if current_user.role != 'viewer' and not is_completed_view %}
     <button
       type="button"
       class="btn btn-primary btn-block"
@@ -13,29 +13,53 @@
     >+ New view</button>
     {% endif %}
 
-    <div class="sidebar-heading">Saved views</div>
+    {% if is_completed_view %}
+    <div class="sidebar-heading">Completed archive</div>
+    <a href="/completed" class="sidebar-item {% if current_view == 'all' %}active{% endif %}" {% if current_view == 'all' %}aria-current="page"{% endif %}>
+      <span>Completed / Returned</span>
+      <span class="sidebar-count">{{ result.view_counts.completed }}</span>
+    </a>
+    <a href="/" class="sidebar-item" style="margin-top:8px;">
+      <span>‹ Back to Active</span>
+      <span class="sidebar-count">{{ result.view_counts.all if not is_completed_view else '' }}</span>
+    </a>
+    {% else %}
+    <div class="sidebar-heading">Studio workflow</div>
     <a href="{{ build_url(view='', page=1) }}" class="sidebar-item {% if current_view == 'all' %}active{% endif %}" {% if current_view == 'all' %}aria-current="page"{% endif %}>
-      <span>All objects</span>
+      <span>All active</span>
       <span class="sidebar-count">{{ result.view_counts.all }}</span>
     </a>
-    <a href="{{ build_url(view='on_view', page=1) }}" class="sidebar-item {% if current_view == 'on_view' %}active{% endif %}" {% if current_view == 'on_view' %}aria-current="page"{% endif %}>
-      <span>On view</span>
-      <span class="sidebar-count">{{ result.view_counts.on_view }}</span>
+    <a href="{{ build_url(view='intake', page=1) }}" class="sidebar-item {% if current_view == 'intake' %}active{% endif %}" {% if current_view == 'intake' %}aria-current="page"{% endif %}>
+      <span>Intake / Pending</span>
+      <span class="sidebar-count">{{ result.view_counts.intake }}</span>
     </a>
-    <a href="{{ build_url(view='in_storage', page=1) }}" class="sidebar-item {% if current_view == 'in_storage' %}active{% endif %}" {% if current_view == 'in_storage' %}aria-current="page"{% endif %}>
-      <span>In storage</span>
-      <span class="sidebar-count">{{ result.view_counts.in_storage }}</span>
+    <a href="{{ build_url(view='examination', page=1) }}" class="sidebar-item {% if current_view == 'examination' %}active{% endif %}" {% if current_view == 'examination' %}aria-current="page"{% endif %}>
+      <span>In examination</span>
+      <span class="sidebar-count">{{ result.view_counts.examination }}</span>
+    </a>
+    <a href="{{ build_url(view='proposal', page=1) }}" class="sidebar-item {% if current_view == 'proposal' %}active{% endif %}" {% if current_view == 'proposal' %}aria-current="page"{% endif %}>
+      <span>Proposal sent</span>
+      <span class="sidebar-count">{{ result.view_counts.proposal }}</span>
+    </a>
+    <a href="{{ build_url(view='treatment', page=1) }}" class="sidebar-item {% if current_view == 'treatment' %}active{% endif %}" {% if current_view == 'treatment' %}aria-current="page"{% endif %}>
+      <span>In treatment</span>
+      <span class="sidebar-count">{{ result.view_counts.treatment }}</span>
+    </a>
+    <a href="{{ build_url(view='pickup', page=1) }}" class="sidebar-item {% if current_view == 'pickup' %}active{% endif %}" {% if current_view == 'pickup' %}aria-current="page"{% endif %}>
+      <span>Ready for pickup</span>
+      <span class="sidebar-count">{{ result.view_counts.pickup }}</span>
     </a>
     <a href="{{ build_url(view='needs_conservation', page=1) }}" class="sidebar-item {% if current_view == 'needs_conservation' %}active{% endif %}" {% if current_view == 'needs_conservation' %}aria-current="page"{% endif %}>
       <span>Needs conservation</span>
       <span class="sidebar-count">{{ result.view_counts.needs_conservation }}</span>
     </a>
+    {% endif %}
 
     {% if result.user_lists %}
     <div class="sidebar-heading">Custom lists &amp; views</div>
     {% for lst, cnt in result.user_lists %}
     {% set list_view_key = 'list:' ~ lst.id %}
-    <a href="{{ build_url(view=list_view_key, page=1) }}" class="sidebar-item {% if current_view == list_view_key %}active{% endif %}" {% if current_view == list_view_key %}aria-current="page"{% endif %}>
+    <a href="/?view={{ list_view_key }}" class="sidebar-item {% if current_view == list_view_key %}active{% endif %}" {% if current_view == list_view_key %}aria-current="page"{% endif %}>
       <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{{ lst.name }}</span>
       <span class="sidebar-count">{{ 'view' if lst.list_type == 'saved_view' else cnt }}</span>
     </a>
@@ -153,11 +177,11 @@
   </form>
 </dialog>
 
-{# Bulk Add to list / exhibition / loan dialog #}
+{# Bulk Add to list dialog #}
 <dialog id="add-to-list-dialog" class="modal-dialog" aria-labelledby="add-to-list-title">
   <form method="post" action="/objects/lists/add">
     <input type="hidden" name="object_ids" id="bulk-selected-object-ids" value="">
-    <input type="hidden" name="return_to" value="/">
+    <input type="hidden" name="return_to" value="{{ list_base_path or '/' }}">
     <div class="modal-header">
       <h2 id="add-to-list-title">Add selected objects to list</h2>
       <button type="button" class="btn btn-sm" onclick="document.getElementById('add-to-list-dialog').close()">Close</button>
@@ -165,36 +189,17 @@
     <div class="modal-body">
       {% set static_lists = [] %}
       {% for lst, cnt in result.user_lists %}{% if lst.list_type != 'saved_view' %}{% set _ = static_lists.append((lst, cnt)) %}{% endif %}{% endfor %}
-      {% set has_any_targets = static_lists or module_targets.get('exhibitions') or module_targets.get('loans') %}
-      {% if has_any_targets %}
+      {% if static_lists %}
       <div class="form-group">
         <label for="existing-list-select">Choose an existing list</label>
         <select id="existing-list-select" name="target_ref" class="form-control">
-          <option value="">— Select a destination —</option>
-          {% if static_lists %}
-          <optgroup label="Lists">
-            {% for lst, cnt in static_lists %}
-            <option value="list:{{ lst.id }}">{{ lst.name }} ({{ cnt }})</option>
-            {% endfor %}
-          </optgroup>
-          {% endif %}
-          {% if module_targets.get('exhibitions') %}
-          <optgroup label="Exhibitions">
-            {% for t in module_targets['exhibitions'] %}
-            <option value="exhibitions:{{ t.id }}">{{ t.label }} ({{ t.count }})</option>
-            {% endfor %}
-          </optgroup>
-          {% endif %}
-          {% if module_targets.get('loans') %}
-          <optgroup label="Loans">
-            {% for t in module_targets['loans'] %}
-            <option value="loans:{{ t.id }}">{{ t.label }} ({{ t.count }})</option>
-            {% endfor %}
-          </optgroup>
-          {% endif %}
+          <option value="">— Select a list —</option>
+          {% for lst, cnt in static_lists %}
+          <option value="list:{{ lst.id }}">{{ lst.name }} ({{ cnt }})</option>
+          {% endfor %}
         </select>
       </div>
-      <div style="text-align:center;color:var(--text-secondary);font-size:13px;margin:8px 0;">or create a new general list</div>
+      <div style="text-align:center;color:var(--text-secondary);font-size:13px;margin:8px 0;">or create a new list</div>
       {% endif %}
       <div class="form-group" style="margin-bottom:0;">
         <label for="bulk-new-list-name">New list name</label>

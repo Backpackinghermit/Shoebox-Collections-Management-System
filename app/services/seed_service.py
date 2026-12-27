@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.config import AppConfig
 from app.models import (
+    Client,
     CollectionObject,
     Location,
     LocationHistory,
@@ -64,18 +65,36 @@ CATEGORIES: list[dict[str, object]] = [
 ]
 
 LOCATIONS = [
-    ("Main Building", None),
-    ("Gallery 1", "Main Building"),
-    ("Gallery 2", "Main Building"),
-    ("Storage A-03", "Main Building"),
-    ("Storage A-07", "Main Building"),
-    ("Storage B-12", "Main Building"),
-    ("Archive 4", "Main Building"),
-    ("Conservation Lab", "Main Building"),
+    ("Conservation Studio", None),
+    ("Intake Shelf", "Conservation Studio"),
+    ("Bench 1", "Conservation Studio"),
+    ("Bench 2", "Conservation Studio"),
+    ("Easel A", "Conservation Studio"),
+    ("Flat File 1", "Conservation Studio"),
+    ("Photo Stand", "Conservation Studio"),
+    ("Vault", "Conservation Studio"),
 ]
 
-STATUSES = ["In storage", "In storage", "In storage", "On view", "Needs conservation"]
-CONDITIONS = ["Good", "Fair", "Excellent", "Needs conservation"]
+DEMO_CLIENTS = [
+    ("Oakridge Historical Society", "M. Alvarez", "malvarez@oakridgehistory.example", "(555) 201-1001"),
+    ("Margaret & Thomas Vance", "", "mvance@example.com", "(555) 201-1002"),
+    ("County Library Special Collections", "D. Kim", "dkim@countylib.example", "(555) 201-1003"),
+    ("Eleanor Whitcomb", "", "ewhitcomb@example.com", "(555) 201-1004"),
+    ("First Parish Archives", "Rev. J. Brooks", "archives@firstparish.example", "(555) 201-1005"),
+    ("Mercer Fine Art Gallery", "C. Patel", "cpatel@mercergallery.example", "(555) 201-1006"),
+    ("Alden Estate Trust", "R. Holloway", "trust@aldenestate.example", "(555) 201-1007"),
+    ("Dr. Hannah Okafor", "", "hokafor@example.com", "(555) 201-1008"),
+]
+
+STATUSES = [
+    "Intake / Pending",
+    "In examination",
+    "Proposal sent",
+    "In treatment",
+    "Ready for pickup",
+    "Completed / Returned",
+]
+CONDITIONS = ["Good", "Fair", "Excellent", "Poor"]
 
 
 def _generate_placeholder_image(
@@ -136,10 +155,25 @@ def seed_demo_data(
         loc_map[name] = loc
 
     leaf_locations = [loc_map[name] for name, parent in LOCATIONS if parent is not None]
+    clients: list[Client] = []
+    for cname, cperson, cemail, cphone in DEMO_CLIENTS:
+        cl = db.execute(select(Client).where(Client.name == cname)).scalar_one_or_none()
+        if cl is None:
+            cl = Client(
+                name=cname,
+                contact_person=cperson or None,
+                email=cemail,
+                phone=cphone,
+                created_by=user_id,
+                updated_by=user_id,
+            )
+            db.add(cl)
+            db.flush()
+        clients.append(cl)
     created = 0
 
     for i in range(1, count + 1):
-        year = rng.randint(1975, 2024)
+        year = rng.randint(2020, 2026)
         lot = (i % 45) + 1
         accession = f"{year}.{lot:03d}.{i:03d}"
         if db.execute(select(CollectionObject.id).where(CollectionObject.accession_number == accession)).scalar_one_or_none():
@@ -153,14 +187,16 @@ def seed_demo_data(
         dimensions = rng.choice(cat["dimensions"])  # type: ignore[arg-type]
         date_year = rng.randint(1810, 1965)
         date_display = f"ca. {date_year}" if i % 3 == 0 else str(date_year)
-        status = rng.choice(["In storage", "In storage", "In storage", "On view", "On view", "On loan"])
+        status = rng.choice(STATUSES)
         condition = "Needs conservation" if i % 9 == 0 else rng.choice(CONDITIONS)
         acc_date = date(year, rng.randint(1, 12), rng.randint(1, 28))
         loc = rng.choice(leaf_locations)
+        client = rng.choice(clients)
 
         obj = CollectionObject(
             accession_number=accession,
             accession_date=acc_date,
+            client_id=client.id,
             title=title,
             object_type=str(cat["type"]),
             description=f"Cataloged {str(cat['type']).lower()} example ({medium.lower()}) dating to {date_display}.",

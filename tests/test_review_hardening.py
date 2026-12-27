@@ -441,7 +441,7 @@ def test_csv_formula_neutralization_preserves_plain_numbers(client: TestClient, 
     with app_instance.state.session_factory() as db:
         csv_bytes = export_collection_csv(db, full_collection=True)
     rows = list(csv.DictReader(io.StringIO(csv_bytes.decode("utf-8-sig"))))
-    by_acc = {r["Accession #"]: r["Title"] for r in rows}
+    by_acc = {r["Object / Job #"]: r["Title"] for r in rows}
     assert by_acc["2026.050.001"] == "'=HYPERLINK(\"http://x\")"
     assert by_acc["2026.050.002"] == "-500"
 

@@ -37,13 +37,14 @@
       </span>
     </a>
 
+    {% set search_target_path = '/completed' if active_tab == 'completed' else '/' %}
     <form
-      action="/"
+      action="{{ search_target_path }}"
       method="get"
       class="search-bar"
       role="search"
       {% if current_view is defined %}
-      hx-get="/"
+      hx-get="{{ search_target_path }}"
       hx-trigger="input changed delay:200ms from:#global-search-input, search from:#global-search-input, change from:#global-search-scope"
       hx-target="#objects-table-region"
       hx-include="#active-table-state"
@@ -59,13 +60,14 @@
         id="global-search-input"
         name="q"
         value="{{ search_query or '' }}"
-        placeholder="Search title, maker, materials, e.g. quilts 1880s in storage…"
-        aria-label="Search collection"
+        placeholder="Search job #, title, client, maker, materials…"
+        aria-label="Search objects"
       >
       <select id="global-search-scope" name="scope" class="search-scope" aria-label="Search in">
         <option value="all" {% if not search_scope or search_scope == 'all' %}selected{% endif %}>Search in: All fields</option>
         <option value="title" {% if search_scope == 'title' %}selected{% endif %}>Search in: Title</option>
-        <option value="accession_number" {% if search_scope == 'accession_number' %}selected{% endif %}>Search in: Accession #</option>
+        <option value="client" {% if search_scope == 'client' %}selected{% endif %}>Search in: Client</option>
+        <option value="accession_number" {% if search_scope == 'accession_number' %}selected{% endif %}>Search in: Object / Job #</option>
         <option value="maker" {% if search_scope == 'maker' %}selected{% endif %}>Search in: Maker</option>
         <option value="medium" {% if search_scope == 'medium' %}selected{% endif %}>Search in: Materials</option>
         <option value="description" {% if search_scope == 'description' %}selected{% endif %}>Search in: Description</option>
@@ -106,12 +108,9 @@
 
   {% if not hide_tabs %}
   <nav class="tab-bar" aria-label="Primary sections">
-    <a href="/" class="tab-link {% if active_tab == 'objects' %}active{% endif %}" {% if active_tab == 'objects' %}aria-current="page"{% endif %}>All Objects</a>
-    {% for mod_key, mod_def in OPTIONAL_MODULES.items() %}
-      {% if enabled_modules.get(mod_key) and mod_def.tab_label and mod_def.tab_href %}
-      <a href="{{ mod_def.tab_href }}" class="tab-link {% if active_tab == mod_key %}active{% endif %}" {% if active_tab == mod_key %}aria-current="page"{% endif %}>{{ mod_def.tab_label }}</a>
-      {% endif %}
-    {% endfor %}
+    <a href="/" class="tab-link {% if active_tab == 'objects' %}active{% endif %}" {% if active_tab == 'objects' %}aria-current="page"{% endif %}>Active Objects</a>
+    <a href="/clients" class="tab-link {% if active_tab == 'clients' %}active{% endif %}" {% if active_tab == 'clients' %}aria-current="page"{% endif %}>Clients</a>
+    <a href="/completed" class="tab-link {% if active_tab == 'completed' %}active{% endif %}" {% if active_tab == 'completed' %}aria-current="page"{% endif %}>Completed</a>
     <a href="/recent" class="tab-link {% if active_tab == 'recent' %}active{% endif %}" {% if active_tab == 'recent' %}aria-current="page"{% endif %}>Recent</a>
   </nav>
   {% endif %}

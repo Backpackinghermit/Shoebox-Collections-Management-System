@@ -16,7 +16,7 @@ from sqlalchemy import create_engine, select
 
 import run as run_module
 from app.main import create_app
-from app.models import CollectionObject, Loan, LoanObject, ObjectImage, User
+from app.models import CollectionObject, ObjectImage, User
 from app.security import hash_password
 from app.services.media_service import audit_existing_image_files
 from migrations.versions.c3d4e5f6a7b8_repair_stale_object_date_years import (
@@ -313,128 +313,6 @@ def test_backdated_condition_report_and_latest_only_checks_and_ics(
     assert "2027-06-01" not in checks_after.text
     ics_after = client.get("/condition-checks/export.ics")
     assert "20270601" not in ics_after.text
-
-
-def test_deaccession_permissions_enforced_in_services(client: TestClient, app_instance) -> None:
-    _bootstrap(client, app_instance)
-    r = client.post("/objects/new", data={"accession_number": "2026.103.001", "title": "Protected Vessel"})
-    oid = int(r.headers["location"].split("/objects/")[1].split("?")[0])
-
-    with TestClient(app_instance, follow_redirects=False) as ed:
-        assert ed.post("/login", data={"username": "editor", "password": "editor-password-123"}).status_code == 303
-
-        # Cannot create directly as Deaccessioned
-        cr = ed.post(
-            "/objects/new",
-            data={"accession_number": "2026.103.002", "title": "Bypass", "status": "Deaccessioned"},
-        )
-        assert cr.status_code == 400
-
-        # Cannot edit status to Deaccessioned
-        er = ed.post(
-            f"/objects/{oid}/edit",
-            data={"version": "1", "accession_number": "2026.103.001", "title": "Protected Vessel", "status": "Deaccessioned"},
-        )
-        assert er.status_code == 400
-
-        # Cannot inline-change status to Deaccessioned (case-insensitive)
-        sr = ed.post(f"/objects/{oid}/status", data={"status": "deaccessioned"})
-        assert sr.status_code == 303 and "err=" in sr.headers["location"]
-
-        # Cannot bulk-edit set_field or find_replace to Deaccessioned
-        bp = ed.post(
-            "/objects/bulk-edit/preview",
-            data={"selected_ids": str(oid), "action": "set_field", "field": "status", "new_value": "Deaccessioned"},
-        )
-        assert bp.status_code == 400
-        ba = ed.post(
-            "/objects/bulk-edit/apply",
-            data={
-                "selected_ids": str(oid),
-                "version_map_json": json.dumps({str(oid): 1}),
-                "action": "find_replace",
-                "field": "status",
-                "find_text": "In storage",
-                "replace_text": "Deaccessioned",
-            },
-        )
-        assert ba.status_code == 400
-
-        with app_instance.state.session_factory() as db:
-            assert db.get(CollectionObject, oid).status == "In storage"
-
-    # Admin properly deaccessions the object
-    assert (
-        client.post(
-            f"/objects/{oid}/deaccession",
-            data={"confirmation_text": "DEACCESSION", "reason": "Transferred"},
-        ).status_code
-        == 303
-    )
-
-    # Editor cannot reverse Deaccessioned status back to active
-    with TestClient(app_instance, follow_redirects=False) as ed:
-        ed.post("/login", data={"username": "editor", "password": "editor-password-123"})
-        rev_edit = ed.post(
-            f"/objects/{oid}/edit",
-            data={"version": "2", "accession_number": "2026.103.001", "title": "Protected Vessel", "status": "In storage"},
-        )
-        assert rev_edit.status_code == 400
-        rev_inline = ed.post(f"/objects/{oid}/status", data={"status": "In storage"})
-        assert rev_inline.status_code == 303 and "err=" in rev_inline.headers["location"]
-        rev_bulk = ed.post(
-            "/objects/bulk-edit/apply",
-            data={
-                "selected_ids": str(oid),
-                "version_map_json": json.dumps({str(oid): 2}),
-                "action": "set_field",
-                "field": "status",
-                "new_value": "In storage",
-            },
-        )
-        assert rev_bulk.status_code == 400
-
-    # Admin CAN restore from Deaccessioned
-    assert client.post(f"/settings/deaccessioned/{oid}/restore").status_code == 303
-    with app_instance.state.session_factory() as db:
-        assert db.get(CollectionObject, oid).status == "In storage"
-
-
-def test_active_loan_blocks_object_deletion(client: TestClient, app_instance) -> None:
-    _bootstrap(client, app_instance)
-    r = client.post("/objects/new", data={"accession_number": "2026.104.001", "title": "Loaned Painting"})
-    oid = int(r.headers["location"].split("/objects/")[1].split("?")[0])
-
-    with app_instance.state.session_factory() as db:
-        loan = Loan(
-            loan_number="L-2026-099",
-            direction="outgoing",
-            counterparty_name="City Gallery",
-            status="active",
-        )
-        db.add(loan)
-        db.flush()
-        db.add(LoanObject(loan_id=loan.id, object_id=oid))
-        db.commit()
-        loan_id = loan.id
-
-    blocked = client.post(f"/objects/{oid}/delete", data={"confirm_accession": "2026.104.001"})
-    assert blocked.status_code == 303
-    assert "L-2026-099" in blocked.headers["location"]
-
-    with app_instance.state.session_factory() as db:
-        assert db.get(CollectionObject, oid) is not None
-        assert db.execute(select(LoanObject).where(LoanObject.loan_id == loan_id)).scalar_one_or_none() is not None
-        # Mark loan returned -> deletion is now allowed
-        loan_row = db.get(Loan, loan_id)
-        loan_row.status = "returned"
-        db.commit()
-
-    allowed = client.post(f"/objects/{oid}/delete", data={"confirm_accession": "2026.104.001"})
-    assert allowed.status_code == 303
-    assert "msg=deleted" in allowed.headers["location"]
-    with app_instance.state.session_factory() as db:
-        assert db.get(CollectionObject, oid) is None
 
 
 def test_demo_mode_blocks_real_export_and_import_routes(tmp_path: Path, monkeypatch) -> None:

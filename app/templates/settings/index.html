@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% set hide_tabs = True %}
-{% block title %}General Settings — {{ institution_name or "Collections" }}{% endblock %}
+{% block title %}Studio &amp; Network Settings — {{ institution_name or "Shoebox" }}{% endblock %}
 
 {% block content %}
 <div class="workspace-main">
@@ -9,9 +9,9 @@
   <main class="content-area" style="padding:28px 40px;">
     <div style="max-width:820px;display:flex;flex-direction:column;gap:24px;">
       <div>
-        <h1 class="object-title" style="font-size:30px;margin-bottom:6px;">General</h1>
+        <h1 class="object-title" style="font-size:30px;margin-bottom:6px;">Studio &amp; network</h1>
         <p style="margin:0;color:var(--text-secondary);font-size:15px;">
-          Institution name and sharing with other computers on your local network.
+          Practice letterhead, theme color, default receipt clauses, and local network sharing.
         </p>
       </div>
 
@@ -28,19 +28,77 @@
       {% endif %}
 
       <form method="post" action="/settings/general" class="card" style="display:flex;flex-direction:column;gap:20px;">
-        {# 1. Institution Name at Top #}
-        <div class="form-group" style="margin-bottom:0;max-width:520px;">
-          <label for="gen_institution_name">Institution name *</label>
-          <input
-            type="text"
-            id="gen_institution_name"
-            name="institution_name"
-            class="form-control"
-            required
-            maxlength="200"
-            value="{{ institution_name }}"
-          >
-        </div>
+        <section aria-labelledby="studio-profile-heading" style="display:flex;flex-direction:column;gap:14px;">
+          <div>
+            <h2 id="studio-profile-heading" class="detail-section-title" style="font-size:18px;margin:0 0 4px;">Studio profile &amp; document letterhead</h2>
+            <p style="color:var(--text-secondary);font-size:13px;margin:0;">Used automatically on printed condition reports, proposals, drop-off receipts, and return receipts.</p>
+          </div>
+
+          <div class="form-grid-2">
+            <div class="form-group" style="margin-bottom:0;">
+              <label for="gen_institution_name">Studio / Practice name *</label>
+              <input
+                type="text"
+                id="gen_institution_name"
+                name="institution_name"
+                class="form-control"
+                required
+                maxlength="200"
+                value="{{ studio.institution_name if studio else institution_name }}"
+              >
+            </div>
+            <div class="form-group" style="margin-bottom:0;">
+              <label for="gen_accent_color">Document accent color</label>
+              <div style="display:flex;align-items:center;gap:10px;">
+                <input
+                  type="color"
+                  id="gen_accent_color"
+                  name="studio_accent_color"
+                  value="{{ studio.studio_accent_color if studio else '#2f7a68' }}"
+                  style="width:48px;height:38px;padding:2px;border:1px solid var(--border);border-radius:6px;background:var(--surface);cursor:pointer;"
+                  oninput="var el=document.getElementById('gen_accent_hex');if(el)el.textContent=this.value;"
+                >
+                <span id="gen_accent_hex" class="mono" style="font-size:13px;color:var(--text-secondary);">{{ studio.studio_accent_color if studio else '#2f7a68' }}</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="form-group" style="margin-bottom:0;">
+            <label for="gen_studio_address">Studio address</label>
+            <input type="text" id="gen_studio_address" name="studio_address" class="form-control" maxlength="400" value="{{ studio.studio_address if studio else '' }}" placeholder="123 Main St, Suite 200, City, State ZIP">
+          </div>
+
+          <div class="form-grid-2">
+            <div class="form-group" style="margin-bottom:0;">
+              <label for="gen_studio_phone">Phone</label>
+              <input type="text" id="gen_studio_phone" name="studio_phone" class="form-control" maxlength="80" value="{{ studio.studio_phone if studio else '' }}" placeholder="(555) 123-4567">
+            </div>
+            <div class="form-group" style="margin-bottom:0;">
+              <label for="gen_studio_email">Email</label>
+              <input type="email" id="gen_studio_email" name="studio_email" class="form-control" maxlength="255" value="{{ studio.studio_email if studio else '' }}" placeholder="conservator@example.com">
+            </div>
+          </div>
+
+          <div class="form-group" style="margin-bottom:0;max-width:420px;">
+            <label for="gen_studio_website">Website</label>
+            <input type="text" id="gen_studio_website" name="studio_website" class="form-control" maxlength="255" value="{{ studio.studio_website if studio else '' }}" placeholder="https://www.example.com">
+          </div>
+
+          <div class="form-group" style="margin-bottom:0;">
+            <label for="gen_dropoff_terms">Default drop-off receipt clause</label>
+            <textarea id="gen_dropoff_terms" name="default_dropoff_terms" class="form-control" rows="2">{{ studio.default_dropoff_terms if studio else '' }}</textarea>
+          </div>
+
+          <div class="form-group" style="margin-bottom:0;">
+            <label for="gen_return_terms">Default return receipt clause</label>
+            <textarea id="gen_return_terms" name="default_return_terms" class="form-control" rows="2">{{ studio.default_return_terms if studio else '' }}</textarea>
+          </div>
+
+          <div class="form-group" style="margin-bottom:0;">
+            <label for="gen_proposal_terms">Default treatment proposal authorization clause</label>
+            <textarea id="gen_proposal_terms" name="default_proposal_terms" class="form-control" rows="2">{{ studio.default_proposal_terms if studio else '' }}</textarea>
+          </div>
+        </section>
 
         <hr style="border:0;border-top:1px solid var(--border-subtle);margin:0;">
 

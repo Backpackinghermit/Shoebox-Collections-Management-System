@@ -9,7 +9,6 @@ from fastapi.responses import HTMLResponse, StreamingResponse
 from sqlalchemy.orm import Session
 
 from app.models import User
-from app.modules import get_enabled_modules
 from app.security import get_db, require_user
 from app.services.report_service import (
     REPORT_REGISTRY,
@@ -32,8 +31,7 @@ def reports_index_page(
         "reports/index.html",
         {
             "current_user": current_user,
-            "institution_name": get_setting(db, "institution_name", "Collections"),
-            "enabled_modules": get_enabled_modules(db),
+            "institution_name": get_setting(db, "institution_name", "Shoebox"),
             "active_tab": "",
             "last_backup_label": get_setting(db, "last_backup_at", "Not yet run"),
             "reports": list_registered_reports(db),

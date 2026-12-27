@@ -15,14 +15,11 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.config import AppConfig
 from app.models import (
+    Client,
     CollectionObject,
     CustomFieldDefinition,
     CustomFieldValue,
-    Exhibition,
-    ExhibitionObject,
     ListItem,
-    Loan,
-    LoanObject,
     Location,
     LocationHistory,
     ObjectImage,
@@ -31,7 +28,6 @@ from app.models import (
     User,
     utcnow,
 )
-from app.modules import MODULE_REGISTRY
 from app.services.audit_service import log_audit_event
 from app.services.search_service import build_object_search, escape_like
 
@@ -64,10 +60,17 @@ _ERA_SINGLE_RE = re.compile(
 )
 _SLUG_RE = re.compile(r"[^a-z0-9]+")
 
+COMPLETED_STATUS = "Completed / Returned"
+ACTIVE_STATUS_OPTIONS = [
+    "Intake / Pending",
+    "In examination",
+    "Proposal sent",
+    "In treatment",
+    "Ready for pickup",
+]
 DEFAULT_STATUS_OPTIONS = [
-    "In storage",
-    "On view",
-    "On loan",
+    *ACTIVE_STATUS_OPTIONS,
+    COMPLETED_STATUS,
 ]
 
 DEFAULT_CONDITION_OPTIONS = [
@@ -435,7 +438,15 @@ def _validate_core_payload(data: dict[str, Any]) -> dict[str, Any]:
         except ValueError as exc:
             raise ValueError("Invalid location selection.") from exc
 
-    status_val = _clean_opt(data.get("status"), 60) or "In storage"
+    client_raw = data.get("client_id")
+    client_id: int | None = None
+    if client_raw not in (None, "", "0"):
+        try:
+            client_id = int(str(client_raw))
+        except ValueError as exc:
+            raise ValueError("Invalid client selection.") from exc
+
+    status_val = _clean_opt(data.get("status"), 60) or "Intake / Pending"
 
     return {
         "accession_number": accession,
@@ -457,28 +468,9 @@ def _validate_core_payload(data: dict[str, Any]) -> dict[str, Any]:
         "notes": _clean_opt(data.get("notes")),
         "status": status_val,
         "current_location_id": loc_id,
+        "client_id": client_id,
+        "client_reference": _clean_opt(data.get("client_reference"), 100),
     }
-
-
-def _enforce_deaccession_transition(
-    *,
-    old_status: str | None,
-    new_status: str,
-    user: User,
-) -> str:
-    """Enforce admin/typed-confirmation rules for entering or leaving Deaccessioned status."""
-    clean = (new_status or "").strip()
-    is_new_deacc = clean.lower() == "deaccessioned"
-    was_deacc = (old_status or "").strip().lower() == "deaccessioned"
-    if is_new_deacc and not was_deacc:
-        raise ValueError(
-            "Deaccessioning requires administrator confirmation via the Deaccession dialog."
-        )
-    if was_deacc and not is_new_deacc and user.role != "admin":
-        raise ValueError(
-            "Only administrators can restore a deaccessioned object to active status."
-        )
-    return "Deaccessioned" if is_new_deacc else clean
 
 
 def create_object(
@@ -490,9 +482,6 @@ def create_object(
 ) -> CollectionObject:
     """Validate and insert a new CollectionObject with custom fields, location history, and audit log."""
     cleaned = _validate_core_payload(data)
-    cleaned["status"] = _enforce_deaccession_transition(
-        old_status=None, new_status=cleaned["status"], user=user
-    )
     from app.services.vocabulary_service import validate_strict_vocabularies_for_object
 
     cleaned, custom_inputs = validate_strict_vocabularies_for_object(
@@ -505,13 +494,17 @@ def create_object(
         )
     ).scalar_one_or_none()
     if dup is not None:
-        raise ValueError(f"Accession number '{cleaned['accession_number']}' is already in use.")
+        raise ValueError(f"Object / Job number '{cleaned['accession_number']}' is already in use.")
 
     loc: Location | None = None
     if cleaned["current_location_id"] is not None:
         loc = db.get(Location, cleaned["current_location_id"])
         if loc is None or not loc.is_active:
             raise ValueError("Selected location does not exist.")
+
+    if cleaned["client_id"] is not None:
+        if db.get(Client, cleaned["client_id"]) is None:
+            raise ValueError("Selected client does not exist.")
 
     now = utcnow()
     obj = CollectionObject(
@@ -585,6 +578,7 @@ def update_object(
         select(CollectionObject)
         .options(
             selectinload(CollectionObject.current_location),
+            selectinload(CollectionObject.client),
             selectinload(CollectionObject.custom_values),
         )
         .where(CollectionObject.id == object_id)
@@ -606,9 +600,6 @@ def update_object(
         )
 
     cleaned = _validate_core_payload(data)
-    cleaned["status"] = _enforce_deaccession_transition(
-        old_status=obj.status, new_status=cleaned["status"], user=user
-    )
     from app.services.vocabulary_service import (
         CONTROLLED_FIELD_MAP,
         validate_strict_vocabularies_for_object,
@@ -646,6 +637,12 @@ def update_object(
         if new_loc is None or not new_loc.is_active:
             raise ValueError("Selected location does not exist.")
 
+    new_client: Client | None = None
+    if cleaned["client_id"] is not None:
+        new_client = db.get(Client, cleaned["client_id"])
+        if new_client is None:
+            raise ValueError("Selected client does not exist.")
+
     # Atomic SQL compare-and-swap on (id, version) so concurrent writers can never silently overwrite
     claim = db.execute(
         update(CollectionObject)
@@ -671,11 +668,14 @@ def update_object(
 
     old_loc = obj.current_location
     old_loc_id = obj.current_location_id
+    old_client = obj.client
+    old_client_id = obj.client_id
 
     changes: dict[str, dict[str, Any]] = {}
     tracked_fields = [
         "accession_number",
         "accession_date",
+        "client_reference",
         "title",
         "object_type",
         "description",
@@ -699,6 +699,13 @@ def update_object(
         if old_val != new_val:
             changes[field_name] = {"old": old_val, "new": new_val}
             setattr(obj, field_name, new_val)
+
+    if old_client_id != cleaned["client_id"]:
+        changes["client"] = {
+            "old": old_client.name if old_client else None,
+            "new": new_client.name if new_client else None,
+        }
+        obj.client_id = cleaned["client_id"]
 
     now = utcnow()
     if old_loc_id != cleaned["current_location_id"]:
@@ -787,9 +794,6 @@ def update_object_status_inline(
     clean_status = _clean_opt(new_status, 60)
     if not clean_status:
         raise ValueError("Status cannot be empty.")
-    clean_status = _enforce_deaccession_transition(
-        old_status=obj.status, new_status=clean_status, user=user
-    )
     old_status = obj.status
     if old_status != clean_status:
         now = utcnow()
@@ -812,55 +816,6 @@ def update_object_status_inline(
     return obj
 
 
-def deaccession_object(
-    db: Session,
-    *,
-    object_id: int,
-    confirmation_text: str,
-    reason: str | None,
-    user: User,
-) -> CollectionObject:
-    """Mark an object as Deaccessioned after verifying exact typed confirmation."""
-    if user.role != "admin":
-        raise ValueError("Only administrators can deaccession objects.")
-    obj = db.get(CollectionObject, object_id)
-    if obj is None:
-        raise LookupError("Object not found.")
-    if (confirmation_text or "").strip() != "DEACCESSION":
-        raise ValueError("Please type DEACCESSION exactly to confirm deaccessioning this object.")
-    old_status = obj.status
-    now = utcnow()
-    obj.status = "Deaccessioned"
-    if reason and reason.strip():
-        note_line = f"[Deaccessioned {now.strftime('%Y-%m-%d')}] {reason.strip()}"
-        obj.notes = f"{obj.notes}\n{note_line}".strip() if obj.notes else note_line
-    obj.version += 1
-    obj.updated_at = now
-    obj.updated_by = user.id
-    log_audit_event(
-        db,
-        user=user,
-        entity_type="object",
-        entity_id=obj.id,
-        action="deaccession",
-        summary=f"Deaccessioned {obj.accession_number} ('{obj.title}')",
-        changes={"status": {"old": old_status, "new": "Deaccessioned"}},
-    )
-    db.commit()
-    db.refresh(obj)
-    return obj
-
-
-def list_deaccessioned_objects(db: Session) -> list[CollectionObject]:
-    """Return all deaccessioned objects ordered by most recently updated."""
-    stmt = (
-        select(CollectionObject)
-        .where(CollectionObject.status == "Deaccessioned")
-        .order_by(CollectionObject.updated_at.desc(), CollectionObject.accession_number.asc())
-    )
-    return list(db.execute(stmt).scalars().all())
-
-
 def delete_object(
     db: Session,
     config: AppConfig,
@@ -880,23 +835,6 @@ def delete_object(
     obj = db.execute(stmt).scalar_one_or_none()
     if obj is None:
         raise LookupError("Object not found.")
-
-    open_loans = list(
-        db.execute(
-            select(Loan.loan_number)
-            .join(LoanObject, LoanObject.loan_id == Loan.id)
-            .where(LoanObject.object_id == object_id, Loan.status != "returned")
-            .order_by(Loan.loan_number.asc())
-        )
-        .scalars()
-        .all()
-    )
-    if open_loans:
-        joined = ", ".join(open_loans)
-        raise ValueError(
-            f"Cannot delete {obj.accession_number} while it is attached to open loan(s) ({joined}). "
-            "Mark the loan Returned or remove the object from the loan first."
-        )
 
     disk_paths = []
     for im in obj.images:
@@ -933,6 +871,7 @@ def query_objects(
     q: str = "",
     scope: str = "all",
     view: str = "all",
+    bucket: str = "active",
     sort: str = "accession_number",
     direction: str = "asc",
     f_accession: str = "",
@@ -942,31 +881,30 @@ def query_objects(
     f_date_max: int | None = None,
     f_medium: str = "",
     f_location_id: int | None = None,
+    f_client_id: int | None = None,
     f_status: str = "",
     f_cf: dict[int, str] | None = None,
-    enabled_modules: dict[str, bool] | None = None,
     table_custom_defs: list[CustomFieldDefinition] | None = None,
     page: int = 1,
     per_page: int = 100,
 ) -> ObjectSearchResult:
     """Execute live search, saved-view filtering, column-header filtering, and sorting."""
-    modules = enabled_modules or {}
     table_defs = table_custom_defs if table_custom_defs is not None else list_custom_field_definitions(db, table_only=True)
     all_defs = list_custom_field_definitions(db)
     defs_by_id = {d.id: d for d in all_defs}
 
-    # Sidebar counts (active collection excludes Deaccessioned objects)
     status_rows = db.execute(
         select(CollectionObject.status, func.count(CollectionObject.id))
-        .where(CollectionObject.status != "Deaccessioned")
         .group_by(CollectionObject.status)
     ).all()
     status_map = {st: int(cnt) for st, cnt in status_rows}
-    total_collection_count = sum(status_map.values())
+    completed_count = status_map.get(COMPLETED_STATUS, 0)
+    total_active_count = sum(cnt for st, cnt in status_map.items() if st != COMPLETED_STATUS)
+    total_collection_count = completed_count if bucket == "completed" else total_active_count
     needs_conservation_count = int(
         db.execute(
             select(func.count(CollectionObject.id)).where(
-                CollectionObject.status != "Deaccessioned",
+                CollectionObject.status != COMPLETED_STATUS,
                 or_(
                     CollectionObject.needs_conservation.is_(True),
                     CollectionObject.condition == "Needs conservation",
@@ -976,9 +914,13 @@ def query_objects(
     )
     view_counts = {
         "all": total_collection_count,
-        "on_view": status_map.get("On view", 0),
-        "in_storage": status_map.get("In storage", 0),
+        "intake": status_map.get("Intake / Pending", 0),
+        "examination": status_map.get("In examination", 0),
+        "proposal": status_map.get("Proposal sent", 0),
+        "treatment": status_map.get("In treatment", 0),
+        "pickup": status_map.get("Ready for pickup", 0),
         "needs_conservation": needs_conservation_count,
+        "completed": completed_count,
     }
 
     list_rows = db.execute(
@@ -992,22 +934,30 @@ def query_objects(
     stmt = (
         select(CollectionObject)
         .outerjoin(Location, Location.id == CollectionObject.current_location_id)
+        .outerjoin(Client, Client.id == CollectionObject.client_id)
     )
 
     list_membership_filtered = False
     # Saved view filter
-    if view == "on_view":
-        stmt = stmt.where(CollectionObject.status == "On view")
-    elif view == "in_storage":
-        stmt = stmt.where(CollectionObject.status == "In storage")
-    elif view == "needs_conservation":
-        stmt = stmt.where(
-            or_(
-                CollectionObject.needs_conservation.is_(True),
-                CollectionObject.condition == "Needs conservation",
+    if bucket == "active":
+        if view == "intake":
+            stmt = stmt.where(CollectionObject.status == "Intake / Pending")
+        elif view == "examination":
+            stmt = stmt.where(CollectionObject.status == "In examination")
+        elif view == "proposal":
+            stmt = stmt.where(CollectionObject.status == "Proposal sent")
+        elif view == "treatment":
+            stmt = stmt.where(CollectionObject.status == "In treatment")
+        elif view == "pickup":
+            stmt = stmt.where(CollectionObject.status == "Ready for pickup")
+        elif view == "needs_conservation":
+            stmt = stmt.where(
+                or_(
+                    CollectionObject.needs_conservation.is_(True),
+                    CollectionObject.condition == "Needs conservation",
+                )
             )
-        )
-    elif view.startswith("list:"):
+    if view.startswith("list:"):
         try:
             list_id = int(view.split(":", 1)[1])
             lst_obj = db.get(ObjectList, list_id)
@@ -1037,22 +987,23 @@ def query_objects(
         except ValueError:
             pass
 
+    # Bucket filter (Active front view excludes Completed/Returned unless viewing a specific static custom list)
+    if bucket == "completed":
+        stmt = stmt.where(CollectionObject.status == COMPLETED_STATUS)
+    elif not list_membership_filtered:
+        stmt = stmt.where(CollectionObject.status != COMPLETED_STATUS)
+
     # Search bar query + scope (Boolean, natural-language, and controlled-vocabulary-aware)
-    # Evaluated AFTER saved_view loading so saved views' stored `q`/`scope` filters apply.
     q_clean = (q or "").strip()
     parsed_search = (
         build_object_search(
             db,
             q=q_clean,
             scope=scope,
-            enabled_modules=modules,
-            module_registry=MODULE_REGISTRY,
         )
         if q_clean
         else None
     )
-    if not (parsed_search and parsed_search.includes_deaccessioned and view == "all" and not f_status):
-        stmt = stmt.where(CollectionObject.status != "Deaccessioned")
     if parsed_search is not None and parsed_search.clause is not None:
         stmt = stmt.where(parsed_search.clause)
 
@@ -1075,6 +1026,8 @@ def query_objects(
         stmt = stmt.where(CollectionObject.date_start <= f_date_max)
     if f_location_id is not None:
         stmt = stmt.where(CollectionObject.current_location_id == f_location_id)
+    if f_client_id is not None:
+        stmt = stmt.where(CollectionObject.client_id == f_client_id)
     if f_status.strip():
         stmt = stmt.where(CollectionObject.status == f_status.strip())
 
@@ -1107,6 +1060,7 @@ def query_objects(
         or f_date_min is not None
         or f_date_max is not None
         or f_location_id is not None
+        or f_client_id is not None
         or f_status.strip()
         or has_any_cf_filter
     )
@@ -1121,6 +1075,12 @@ def query_objects(
     order_fn = desc if direction == "desc" else asc
     if sort == "title":
         stmt = stmt.order_by(order_fn(func.lower(CollectionObject.title)), CollectionObject.accession_number.asc())
+    elif sort == "client":
+        stmt = stmt.order_by(
+            Client.name.is_(None).asc(),
+            order_fn(func.lower(Client.name)),
+            CollectionObject.accession_number.asc(),
+        )
     elif sort == "maker":
         stmt = stmt.order_by(
             CollectionObject.maker.is_(None).asc(),
@@ -1195,7 +1155,10 @@ def query_objects(
     offset = (page - 1) * per_page
 
     page_stmt = (
-        stmt.options(selectinload(CollectionObject.current_location))
+        stmt.options(
+            selectinload(CollectionObject.current_location),
+            selectinload(CollectionObject.client),
+        )
         .offset(offset)
         .limit(per_page)
     )
@@ -1231,28 +1194,13 @@ def query_objects(
 
         if q_clean:
             needle = q_clean.lower()
-            exh_by_obj: dict[int, list[str]] = {}
-            loan_by_obj: dict[int, list[str]] = {}
-            if modules.get("exhibitions"):
-                for oid, ename in db.execute(
-                    select(ExhibitionObject.object_id, Exhibition.name)
-                    .join(Exhibition, Exhibition.id == ExhibitionObject.exhibition_id)
-                    .where(ExhibitionObject.object_id.in_(obj_ids))
-                ).all():
-                    exh_by_obj.setdefault(oid, []).append(ename)
-            if modules.get("loans"):
-                for oid, lnum, cname in db.execute(
-                    select(LoanObject.object_id, Loan.loan_number, Loan.counterparty_name)
-                    .join(Loan, Loan.id == LoanObject.loan_id)
-                    .where(LoanObject.object_id.in_(obj_ids))
-                ).all():
-                    loan_by_obj.setdefault(oid, []).append(f"{lnum} {cname}")
-
             for obj in objects:
                 matched_labels: list[str] = []
                 checks = [
-                    ("accession #", obj.accession_number),
-                    ("accession date", obj.accession_date.isoformat() if obj.accession_date else None),
+                    ("job #", obj.accession_number),
+                    ("intake date", obj.accession_date.isoformat() if obj.accession_date else None),
+                    ("client", obj.client.name if obj.client else None),
+                    ("client ref", obj.client_reference),
                     ("title", obj.title),
                     ("object type", obj.object_type),
                     ("maker", obj.maker),
@@ -1277,11 +1225,6 @@ def query_objects(
                         formatted = format_custom_field_value(defn, cv)
                         if formatted and needle in formatted.lower():
                             matched_labels.append(defn.label)
-
-                if any(needle in en.lower() for en in exh_by_obj.get(obj.id, [])):
-                    matched_labels.append("exhibitions")
-                if any(needle in ln.lower() for ln in loan_by_obj.get(obj.id, [])):
-                    matched_labels.append("loans")
 
                 if matched_labels:
                     match_hints[obj.id] = "Matched in " + ", ".join(matched_labels[:3])
@@ -1322,10 +1265,9 @@ def get_adjacent_object_ids(db: Session, obj: CollectionObject) -> tuple[int | N
 def get_object_memberships(
     db: Session,
     object_id: int,
-    enabled_modules: dict[str, bool],
 ) -> dict[str, list[dict[str, Any]]]:
-    """Return list and enabled-module memberships via MODULE_REGISTRY."""
-    result: dict[str, list[dict[str, Any]]] = {
+    """Return custom list memberships for an object."""
+    return {
         "lists": [
             {"id": lst.id, "name": lst.name, "chip_label": lst.name, "href": f"/?view=list:{lst.id}"}
             for lst in db.execute(
@@ -1335,15 +1277,7 @@ def get_object_memberships(
                 .order_by(ObjectList.name.asc())
             ).scalars().all()
         ],
-        "exhibitions": [],
-        "loans": [],
     }
-    for mod_key, mod in MODULE_REGISTRY.modules.items():
-        if enabled_modules.get(mod_key):
-            result[mod_key] = mod.get_object_memberships(db, object_id)
-        else:
-            result[mod_key] = []
-    return result
 
 
 def resolve_start_with_object_ids(
@@ -1353,7 +1287,7 @@ def resolve_start_with_object_ids(
     selected_ids_raw: str = "",
     search_q: str = "",
     search_scope: str = "all",
-    enabled_modules: dict[str, bool] | None = None,
+    bucket: str = "active",
 ) -> list[int]:
     """Resolve initial object IDs for 'Start with: empty | selected | search' dialogs."""
     mode = (start_with or "empty").strip().lower()
@@ -1374,7 +1308,7 @@ def resolve_start_with_object_ids(
             db,
             q=search_q.strip(),
             scope=search_scope or "all",
-            enabled_modules=enabled_modules,
+            bucket=bucket,
             page=1,
             per_page=500,
         )

@@ -14,11 +14,7 @@ from sqlalchemy.orm import Session, selectinload
 from app.models import (
     CollectionObject,
     CustomFieldValue,
-    Exhibition,
-    ExhibitionObject,
     ListItem,
-    Loan,
-    LoanObject,
     ObjectImage,
     ObjectList,
 )
@@ -59,7 +55,6 @@ def _collect_export_dataset(
     q: str = "",
     scope: str = "all",
     view: str = "all",
-    enabled_modules: dict[str, bool] | None = None,
 ) -> tuple[list[str], list[list[str]]]:
     """Assemble export headers and row values covering core fields, custom fields, and memberships."""
     custom_defs = list_custom_field_definitions(db)
@@ -67,7 +62,10 @@ def _collect_export_dataset(
     if full_collection:
         stmt = (
             select(CollectionObject)
-            .options(selectinload(CollectionObject.current_location))
+            .options(
+                selectinload(CollectionObject.current_location),
+                selectinload(CollectionObject.client),
+            )
             .order_by(CollectionObject.accession_number.asc())
         )
         objects = list(db.execute(stmt).scalars().all())
@@ -77,7 +75,6 @@ def _collect_export_dataset(
             q=q,
             scope=scope,
             view=view,
-            enabled_modules=enabled_modules,
             page=1,
             per_page=100_000,
         )
@@ -90,7 +87,6 @@ def _collect_export_dataset(
                     q=q,
                     scope=scope,
                     view=view,
-                    enabled_modules=enabled_modules,
                     page=p,
                     per_page=500,
                 )
@@ -102,8 +98,6 @@ def _collect_export_dataset(
     obj_ids = [o.id for o in objects]
     cf_map: dict[tuple[int, int], CustomFieldValue] = {}
     lists_by_obj: dict[int, list[str]] = {}
-    exh_by_obj: dict[int, list[str]] = {}
-    loans_by_obj: dict[int, list[str]] = {}
     primary_img_by_obj: dict[int, str] = {}
 
     if obj_ids:
@@ -118,24 +112,6 @@ def _collect_export_dataset(
         ).all():
             lists_by_obj.setdefault(oid, []).append(lname)
 
-        if full_collection or (enabled_modules or {}).get("exhibitions"):
-            for oid, ename in db.execute(
-                select(ExhibitionObject.object_id, Exhibition.name)
-                .join(Exhibition, Exhibition.id == ExhibitionObject.exhibition_id)
-                .where(ExhibitionObject.object_id.in_(obj_ids))
-                .order_by(Exhibition.name.asc())
-            ).all():
-                exh_by_obj.setdefault(oid, []).append(ename)
-
-        if full_collection or (enabled_modules or {}).get("loans"):
-            for oid, lnum, cparty in db.execute(
-                select(LoanObject.object_id, Loan.loan_number, Loan.counterparty_name)
-                .join(Loan, Loan.id == LoanObject.loan_id)
-                .where(LoanObject.object_id.in_(obj_ids))
-                .order_by(Loan.loan_number.asc())
-            ).all():
-                loans_by_obj.setdefault(oid, []).append(f"{lnum} ({cparty})")
-
         for im in db.execute(
             select(ObjectImage)
             .where(ObjectImage.object_id.in_(obj_ids))
@@ -144,8 +120,10 @@ def _collect_export_dataset(
             primary_img_by_obj.setdefault(im.object_id, im.original_filename)
 
     headers = [
-        "Accession #",
-        "Accession Date",
+        "Object / Job #",
+        "Intake Date",
+        "Client",
+        "Client Ref #",
         "Title",
         "Object Type",
         "Maker / Culture",
@@ -166,13 +144,15 @@ def _collect_export_dataset(
     ]
     for defn in custom_defs:
         headers.append(defn.label)
-    headers.extend(["Lists", "Exhibitions", "Loans", "Primary Image", "Created At", "Updated At"])
+    headers.extend(["Lists", "Primary Image", "Created At", "Updated At"])
 
     rows: list[list[str]] = []
     for obj in objects:
         row = [
             obj.accession_number,
             obj.accession_date.isoformat() if obj.accession_date else "",
+            obj.client.name if obj.client else "",
+            obj.client_reference or "",
             obj.title,
             obj.object_type or "",
             obj.maker or "",
@@ -196,8 +176,6 @@ def _collect_export_dataset(
         row.extend(
             [
                 "; ".join(lists_by_obj.get(obj.id, [])),
-                "; ".join(exh_by_obj.get(obj.id, [])),
-                "; ".join(loans_by_obj.get(obj.id, [])),
                 primary_img_by_obj.get(obj.id, ""),
                 obj.created_at.strftime("%Y-%m-%d %H:%M:%S UTC") if obj.created_at else "",
                 obj.updated_at.strftime("%Y-%m-%d %H:%M:%S UTC") if obj.updated_at else "",
@@ -215,7 +193,6 @@ def export_collection_csv(
     q: str = "",
     scope: str = "all",
     view: str = "all",
-    enabled_modules: dict[str, bool] | None = None,
 ) -> bytes:
     """Generate a UTF-8 BOM CSV byte stream of the requested objects."""
     headers, rows = _collect_export_dataset(
@@ -224,7 +201,6 @@ def export_collection_csv(
         q=q,
         scope=scope,
         view=view,
-        enabled_modules=enabled_modules,
     )
     buf = io.StringIO()
     writer = csv.writer(buf)
@@ -240,7 +216,6 @@ def export_collection_xlsx(
     q: str = "",
     scope: str = "all",
     view: str = "all",
-    enabled_modules: dict[str, bool] | None = None,
 ) -> bytes:
     """Generate an Excel .xlsx workbook byte stream of the requested objects."""
     headers, rows = _collect_export_dataset(
@@ -249,7 +224,6 @@ def export_collection_xlsx(
         q=q,
         scope=scope,
         view=view,
-        enabled_modules=enabled_modules,
     )
     wb = Workbook()
     ws = wb.active

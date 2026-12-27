@@ -1,8 +1,8 @@
 {% macro status_dot_class(st) -%}
-  {%- if st == 'On view' -%}dot-green
-  {%- elif st in ('In storage', 'On loan') -%}dot-blue
+  {%- if st in ('In treatment', 'Ready for pickup', 'Excellent', 'Good') -%}dot-green
+  {%- elif st in ('Intake / Pending', 'In examination', 'Proposal sent') -%}dot-blue
   {%- elif st in ('Needs conservation', 'Fair') -%}dot-amber
-  {%- elif st in ('Deaccessioned', 'Poor', 'Overdue') -%}dot-red
+  {%- elif st in ('Poor', 'Overdue') -%}dot-red
   {%- else -%}dot-neutral{%- endif -%}
 {%- endmacro %}
 
@@ -63,10 +63,14 @@
 </dialog>
 {% else %}
 <h1 class="sr-only">
-  {%- if current_view == 'on_view' -%}On view
-  {%- elif current_view == 'in_storage' -%}In storage
+  {%- if is_completed_view -%}Completed Objects
+  {%- elif current_view == 'intake' -%}Intake / Pending
+  {%- elif current_view == 'examination' -%}In examination
+  {%- elif current_view == 'proposal' -%}Proposal sent
+  {%- elif current_view == 'treatment' -%}In treatment
+  {%- elif current_view == 'pickup' -%}Ready for pickup
   {%- elif current_view == 'needs_conservation' -%}Needs conservation
-  {%- else -%}All Objects{%- endif -%}
+  {%- else -%}Active Objects{%- endif -%}
 </h1>
 {% endif %}
 
@@ -127,15 +131,15 @@
         </th>
         <th scope="col" style="width:52px;" aria-label="Thumbnail"></th>
 
-        {# Accession # #}
+        {# Object / Job # #}
         <th scope="col" aria-sort="{{ ('ascending' if dir == 'asc' else 'descending') if sort == 'accession_number' else 'none' }}">
           {% set next_dir = 'desc' if (sort == 'accession_number' and dir == 'asc') else 'asc' %}
           <span class="th-inner">
-            <a href="{{ build_url(sort='accession_number', dir=next_dir, page=1) }}" class="th-sort-link">Accession #</a>
+            <a href="{{ build_url(sort='accession_number', dir=next_dir, page=1) }}" class="th-sort-link">Object / Job #</a>
             <button
               type="button"
               class="th-filter-btn {% if filters.f_accession %}has-filter{% endif %}"
-              aria-label="Sort or filter Accession #"
+              aria-label="Sort or filter Object / Job #"
               aria-expanded="false"
               onclick="toggleHeaderPopover(event, 'pop-accession')"
             >{% if sort == 'accession_number' %}{{ '↑ ' if dir == 'asc' else '↓ ' }}{% endif %}▾</button>
@@ -145,15 +149,15 @@
               <a href="{{ build_url(sort='accession_number', dir='asc', page=1) }}">↑ Sort A → Z</a>
               <a href="{{ build_url(sort='accession_number', dir='desc', page=1) }}">↓ Sort Z → A</a>
             </div>
-            <form method="get" action="/">
+            <form method="get" action="{{ list_base_path or '/' }}">
               <input type="hidden" name="q" value="{{ search_query }}">
               <input type="hidden" name="scope" value="{{ search_scope }}">
               <input type="hidden" name="view" value="{{ current_view }}">
               <input type="hidden" name="sort" value="{{ sort }}">
               <input type="hidden" name="dir" value="{{ dir }}">
               {% for fk, fv in filters.items() %}{% if fk != 'f_accession' and fv %}<input type="hidden" name="{{ fk }}" value="{{ fv }}">{% endif %}{% endfor %}
-              <label for="f-accession-input">Filter Accession #</label>
-              <input id="f-accession-input" type="text" name="f_accession" value="{{ filters.f_accession }}" placeholder="e.g. 1987.">
+              <label for="f-accession-input">Filter Object / Job #</label>
+              <input id="f-accession-input" type="text" name="f_accession" value="{{ filters.f_accession }}" placeholder="e.g. 2026.">
               <div style="display:flex;gap:6px;margin-top:8px;">
                 <button type="submit" class="btn btn-primary btn-sm">Apply</button>
                 {% if filters.f_accession %}
@@ -201,12 +205,56 @@
           </div>
         </th>
 
-        {# Accession Date #}
+        {# Client #}
+        {% if 'client' in visible_core_cols %}
+        <th scope="col" aria-sort="{{ ('ascending' if dir == 'asc' else 'descending') if sort == 'client' else 'none' }}">
+          {% set next_dir = 'desc' if (sort == 'client' and dir == 'asc') else 'asc' %}
+          <span class="th-inner">
+            <a href="{{ build_url(sort='client', dir=next_dir, page=1) }}" class="th-sort-link">Client</a>
+            <button
+              type="button"
+              class="th-filter-btn {% if filters.f_client_id %}has-filter{% endif %}"
+              aria-label="Sort or filter Client"
+              aria-expanded="false"
+              onclick="toggleHeaderPopover(event, 'pop-client')"
+            >{% if sort == 'client' %}{{ '↑ ' if dir == 'asc' else '↓ ' }}{% endif %}▾</button>
+          </span>
+          <div id="pop-client" class="th-popover" onclick="event.stopPropagation()">
+            <div class="th-popover-section">
+              <a href="{{ build_url(sort='client', dir='asc', page=1) }}">↑ Sort A → Z</a>
+              <a href="{{ build_url(sort='client', dir='desc', page=1) }}">↓ Sort Z → A</a>
+            </div>
+            <form method="get" action="{{ list_base_path or '/' }}">
+              <input type="hidden" name="q" value="{{ search_query }}">
+              <input type="hidden" name="scope" value="{{ search_scope }}">
+              <input type="hidden" name="view" value="{{ current_view }}">
+              <input type="hidden" name="sort" value="{{ sort }}">
+              <input type="hidden" name="dir" value="{{ dir }}">
+              {% for fk, fv in filters.items() %}{% if fk != 'f_client_id' and fv %}<input type="hidden" name="{{ fk }}" value="{{ fv }}">{% endif %}{% endfor %}
+              <label for="f-client-select">Filter by Client</label>
+              <select id="f-client-select" name="f_client_id">
+                <option value="">All clients</option>
+                {% for cl in clients %}
+                <option value="{{ cl.id }}" {% if filters.f_client_id == (cl.id|string) %}selected{% endif %}>{{ cl.name }}</option>
+                {% endfor %}
+              </select>
+              <div style="display:flex;gap:6px;margin-top:8px;">
+                <button type="submit" class="btn btn-primary btn-sm">Apply</button>
+                {% if filters.f_client_id %}
+                <a href="{{ build_url(f_client_id='', page=1) }}" class="btn btn-sm">Clear</a>
+                {% endif %}
+              </div>
+            </form>
+          </div>
+        </th>
+        {% endif %}
+
+        {# Intake Date #}
         {% if 'accession_date' in visible_core_cols %}
         <th scope="col" aria-sort="{{ ('ascending' if dir == 'asc' else 'descending') if sort == 'accession_date' else 'none' }}">
           {% set next_dir = 'desc' if (sort == 'accession_date' and dir == 'asc') else 'asc' %}
           <span class="th-inner">
-            <a href="{{ build_url(sort='accession_date', dir=next_dir, page=1) }}" class="th-sort-link">Accession date{% if sort == 'accession_date' %} {{ '↑' if dir == 'asc' else '↓' }}{% endif %}</a>
+            <a href="{{ build_url(sort='accession_date', dir=next_dir, page=1) }}" class="th-sort-link">Intake date{% if sort == 'accession_date' %} {{ '↑' if dir == 'asc' else '↓' }}{% endif %}</a>
           </span>
         </th>
         {% endif %}
@@ -516,6 +564,9 @@
           <div class="match-hint">{{ result.match_hints[obj.id] }}</div>
           {% endif %}
         </td>
+        {% if 'client' in visible_core_cols %}
+        <td>{% if obj.client %}<a href="/clients/{{ obj.client.id }}" style="color:inherit;">{{ obj.client.name }}</a>{% else %}—{% endif %}</td>
+        {% endif %}
         {% if 'accession_date' in visible_core_cols %}
         <td class="mono" style="font-size:13px;">{{ obj.accession_date.isoformat() if obj.accession_date else "—" }}</td>
         {% endif %}
@@ -583,10 +634,14 @@
     {% if search_query or has_column_filters or current_view != 'all' %}
     <h2 style="font-family:var(--font-serif);margin:0 0 8px;">No matching objects</h2>
     <p style="color:var(--text-secondary);margin:0 0 16px;">No objects matched your current search or column filters.</p>
-    <a href="/" class="btn">Show all objects</a>
+    <a href="{{ list_base_path or '/' }}" class="btn">Show all {{ 'completed' if is_completed_view else 'active' }} objects</a>
+    {% elif is_completed_view %}
+    <h2 style="font-family:var(--font-serif);margin:0 0 8px;">No completed objects yet</h2>
+    <p style="color:var(--text-secondary);margin:0 0 16px;">Objects marked <strong>Completed / Returned</strong> move here to keep your active bench list clean.</p>
+    <a href="/" class="btn">View active objects</a>
     {% else %}
-    <h2 style="font-family:var(--font-serif);margin:0 0 8px;">No objects in your collection yet</h2>
-    <p style="color:var(--text-secondary);margin:0 0 16px;">Add your first catalog record or import an existing spreadsheet.</p>
+    <h2 style="font-family:var(--font-serif);margin:0 0 8px;">No active objects in the studio</h2>
+    <p style="color:var(--text-secondary);margin:0 0 16px;">Add your first object record or import an existing spreadsheet.</p>
     <a href="/objects/new" class="btn btn-primary">+ Add first object</a>
     {% endif %}
   </div>

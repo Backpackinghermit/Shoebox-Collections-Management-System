@@ -1,4 +1,4 @@
-"""Tests for Accession Lots (optional module), Object Parts, and Condition History & Checks (optional module)."""
+"""Tests for Object Parts and always-on Condition History & Checks."""
 
 from __future__ import annotations
 
@@ -29,78 +29,11 @@ def _bootstrap(client: TestClient) -> None:
 def _create_obj(client: TestClient, acc: str, title: str) -> int:
     resp = client.post(
         "/objects/new",
-        data={"accession_number": acc, "title": title, "status": "In storage"},
+        data={"accession_number": acc, "title": title, "status": "Intake / Pending"},
         follow_redirects=False,
     )
     assert resp.status_code == 303
     return int(resp.headers["location"].split("/objects/")[1].split("?")[0])
-
-
-def test_accession_lots_toggle_crud_and_linking(client: TestClient) -> None:
-    _bootstrap(client)
-    oid = _create_obj(client, "2026.100", "Silver Spoon")
-
-    # Disabled by default
-    assert client.get("/accessions").status_code == 404
-
-    # Enable via Settings -> Features
-    tog = client.post("/settings/features/accessions/toggle", data={"enabled": "true"}, follow_redirects=False)
-    assert tog.status_code == 303
-    assert client.get("/accessions").status_code == 200
-
-    # Create accession lot
-    cr = client.post(
-        "/accessions/new",
-        data={
-            "accession_number": "2026.1",
-            "date_accessioned": "2026-06-01",
-            "source_name": "Estate of E. Vance",
-            "acquisition_method": "Bequest",
-            "transfer_documented": "true",
-            "credit_line": "Bequest of E. Vance",
-        },
-        follow_redirects=False,
-    )
-    assert cr.status_code == 303
-    lot_id = int(cr.headers["location"].split("id=")[1].split("&")[0])
-
-    # Picker search finds the unlinked object
-    picker = client.get(f"/accessions/picker?accession_id={lot_id}&q=Silver")
-    assert picker.status_code == 200
-    assert "Silver Spoon" in picker.text
-
-    # Link existing object via comma-separated accession_numbers (same as Exhibitions picker)
-    add = client.post(
-        f"/accessions/{lot_id}/objects/add",
-        data={"accession_numbers": "2026.100"},
-        follow_redirects=False,
-    )
-    assert add.status_code == 303
-
-    # Create a brand-new object directly inside the accession lot
-    new_in_lot = client.post(
-        f"/accessions/{lot_id}/objects/new",
-        data={"accession_number": "2026.1.1", "title": "Gold Locket", "status": "In storage"},
-        follow_redirects=False,
-    )
-    assert new_in_lot.status_code == 303
-
-    page = client.get(f"/accessions?id={lot_id}")
-    assert page.status_code == 200
-    assert "Silver Spoon" in page.text
-    assert "Gold Locket" in page.text
-    assert "Estate of E. Vance" in page.text
-
-    # Object detail page shows the accession lot chip under "In these lists"
-    obj_page = client.get(f"/objects/{oid}")
-    assert obj_page.status_code == 200
-    assert "Lot: 2026.1" in obj_page.text
-
-    # Toggle OFF hides without deleting; toggle ON restores
-    client.post("/settings/features/accessions/toggle", data={"enabled": "false"}, follow_redirects=False)
-    assert client.get("/accessions").status_code == 404
-    client.post("/settings/features/accessions/toggle", data={"enabled": "true"}, follow_redirects=False)
-    assert "Silver Spoon" in client.get(f"/accessions?id={lot_id}").text
 
 
 def test_object_parts_and_move_parts_with_parent(client: TestClient, app_instance) -> None:
@@ -157,11 +90,7 @@ def test_condition_reports_module_and_ics_export(client: TestClient) -> None:
     _bootstrap(client)
     oid = _create_obj(client, "2026.77", "Oil Painting")
 
-    # Disabled by default
-    assert client.get("/condition-checks").status_code == 404
-
-    # Enable via Settings -> Features
-    client.post("/settings/features/condition_reports/toggle", data={"enabled": "true"}, follow_redirects=False)
+    # Always enabled on conservator edition
     assert client.get("/condition-checks").status_code == 200
 
     next_dt = (date.today() + timedelta(days=10)).isoformat()
@@ -209,11 +138,6 @@ def test_condition_report_attachments_and_doc_limit_streaming(
 
     _bootstrap(client)
     oid = _create_obj(client, "2026.88", "Parchment Map")
-    client.post(
-        "/settings/features/condition_reports/toggle",
-        data={"enabled": "true"},
-        follow_redirects=False,
-    )
 
     today_iso = date.today().isoformat()
     pdf_bytes = b"%PDF-1.4\n%condition report scan\n" * 20
@@ -303,16 +227,4 @@ def test_condition_report_attachments_and_doc_limit_streaming(
     with app_instance.state.session_factory() as db:
         assert len(list(db.execute(select(ConditionReport)).scalars().all())) == 1
 
-    # 5. Erasing condition_reports module unlinks documents without deleting them
-    r_erase = client.post(
-        "/settings/features/condition_reports/erase",
-        data={"confirmation_text": "ERASE CONDITION_REPORTS"},
-        follow_redirects=False,
-    )
-    assert r_erase.status_code == 303
-    with app_instance.state.session_factory() as db:
-        assert len(list(db.execute(select(ConditionReport)).scalars().all())) == 0
-        remaining_docs = list(db.execute(select(ObjectDocument)).scalars().all())
-        assert len(remaining_docs) == 2
-        assert all(d.condition_report_id is None for d in remaining_docs)
-        assert any(d.id == doc1_id for d in remaining_docs)
+    assert rep_id > 0 and doc1_id > 0

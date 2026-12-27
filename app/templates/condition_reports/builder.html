@@ -1,0 +1,1054 @@
+{% extends "base.html" %}
+{% block title %}{% if report %}Edit {{ report.report_number or "Condition Report" }}{% else %}New Condition Report{% endif %} · {{ obj.accession_number }} · {{ institution_name }}{% endblock %}
+
+{% block content %}
+<style>
+  .cr-wrap { max-width: 1020px; margin: 0 auto; padding: 18px 20px 64px; --cr-ac: {{ report_data.ac or '#2f7a68' }}; }
+  .cr-topbar {
+    position: sticky; top: 0; z-index: 15;
+    background: var(--bg, #fff); border: 1px solid var(--border); border-radius: 10px;
+    padding: 12px 16px; margin-bottom: 18px;
+    box-shadow: 0 2px 10px rgba(0,0,0,0.06);
+  }
+  .cr-topbar-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  .cr-meta-grid {
+    display: grid; grid-template-columns: minmax(180px, 1.4fr) repeat(3, minmax(120px, 1fr)) auto;
+    gap: 10px; margin-top: 12px; align-items: end;
+  }
+  @media (max-width: 820px) { .cr-meta-grid { grid-template-columns: 1fr 1fr; } }
+  .cr-meta-grid label { display: block; font-size: 11.5px; color: var(--text-secondary); margin-bottom: 3px; font-weight: 600; }
+  .cr-meta-grid .form-control { width: 100%; font-size: 13px; padding: 5px 8px; }
+  .cr-status-pill {
+    display: inline-flex; align-items: center; padding: 2px 9px; border-radius: 999px;
+    font-size: 11.5px; font-weight: 600; letter-spacing: 0.02em; text-transform: uppercase;
+  }
+  .cr-status-draft { background: #fef3c7; color: #92400e; border: 1px solid #f59e0b; }
+  .cr-status-final { background: #e6f4f0; color: #1f5f50; border: 1px solid #9fd0c3; }
+
+  /* Full-Width Document Canvas Sheet (no split preview) */
+  .cr-canvas {
+    background: #fff; color: #1d2321;
+    border: 1px solid var(--border); border-radius: 8px;
+    box-shadow: 0 2px 14px rgba(0,0,0,0.05);
+    padding: 36px 44px 48px;
+    font-family: Georgia, "Times New Roman", serif;
+  }
+  @media (max-width: 700px) { .cr-canvas { padding: 20px 18px 32px; } }
+  .cr-ui-font { font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  .cr-lh-preview { text-align: center; font-size: 13px; line-height: 1.35; color: #333; margin-bottom: 14px; min-height: 22px; }
+  .cr-lh-preview strong { font-size: 18px; color: #111; }
+  .cr-doc-title-row {
+    border-bottom: 2.5px solid var(--cr-ac); padding-bottom: 6px; margin-bottom: 14px;
+    display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  }
+  .cr-doc-title-input {
+    border: 0; background: transparent; font: 600 24px/1.2 Georgia, serif; color: #111;
+    width: 100%; max-width: 600px; padding: 2px 0;
+  }
+  .cr-doc-title-input:focus { outline: 2px solid var(--cr-ac); border-radius: 4px; padding: 2px 6px; }
+  .cr-details-box {
+    border: 1px solid var(--border); border-radius: 6px; padding: 8px 12px;
+    background: #f8faf9; margin-bottom: 16px;
+  }
+  .cr-details-box summary { cursor: pointer; font-weight: 600; font-size: 12.5px; color: var(--cr-ac); }
+  .cr-lh-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; margin-top: 10px; }
+  @media (max-width: 680px) { .cr-lh-grid { grid-template-columns: 1fr; } }
+  .cr-lh-grid label { display: block; font-size: 11.5px; color: #556; margin-bottom: 2px; }
+  .cr-lh-grid input[type="text"] { width: 100%; padding: 5px 8px; border: 1px solid #cbd2cf; border-radius: 5px; font-size: 13px; }
+  .cr-color-row { display: flex; align-items: center; gap: 8px; }
+  .cr-color-row input[type="color"] { width: 36px; height: 30px; border: 1px solid #cbd2cf; border-radius: 4px; padding: 0; cursor: pointer; }
+
+  /* Sections & Fields matching the printed document layout */
+  .cr-sec { margin-top: 22px; padding-top: 12px; border-top: 1px solid #e2e6e4; }
+  .cr-sec:first-of-type { border-top: 0; margin-top: 8px; }
+  .cr-sec.over, .cr-bk.over, .cr-endsec.over { outline: 2px dashed var(--cr-ac); outline-offset: 3px; background: #f2faf7; border-radius: 6px; }
+  .cr-sec.dragging, .cr-bk.dragging, .cr-plate.dragging { opacity: 0.4; }
+  .cr-sec-head {
+    display: flex; align-items: center; gap: 8px; margin-bottom: 8px;
+    border-bottom: 1px solid color-mix(in srgb, var(--cr-ac) 30%, transparent); padding-bottom: 4px;
+  }
+  .cr-sec-title {
+    flex: 1; min-width: 0; border: 0; background: transparent;
+    font: 600 17px/1.25 Georgia, serif; color: var(--cr-ac); padding: 2px 4px; border-radius: 4px;
+  }
+  .cr-sec-title:focus { outline: 2px solid var(--cr-ac); background: #fff; }
+  .cr-handle { cursor: grab; color: #88928f; user-select: none; padding: 2px 4px; font-size: 14px; letter-spacing: -2px; }
+  .cr-mini-btn {
+    padding: 3px 8px; border: 1px solid #d5d9d7; background: #fff; color: #333;
+    border-radius: 5px; font: 12px/1.2 system-ui, sans-serif; cursor: pointer;
+  }
+  .cr-mini-btn:hover { background: #f3f6f5; border-color: #aeb7b3; }
+  .cr-mini-btn.danger:hover { background: #fef2f2; color: #b91c1c; border-color: #f2b8b5; }
+  .cr-pb-lbl { display: inline-flex; align-items: center; gap: 5px; font: 12px system-ui, sans-serif; color: #5b6662; white-space: nowrap; }
+
+  .cr-bk { margin: 0; padding: 4px 0; border-bottom: 1px solid #ebeef0; }
+  .cr-bk-line { display: grid; grid-template-columns: 28px minmax(150px, 210px) 1fr auto; gap: 8px; align-items: center; }
+  @media (max-width: 640px) { .cr-bk-line { grid-template-columns: 24px 1fr auto; } .cr-bk-val-wrap { grid-column: 2 / -1; } }
+  .cr-bk-area { padding: 8px 0 10px; }
+  .cr-bk-area-head { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
+  .cr-bk-label {
+    width: 100%; border: 0; background: transparent; padding: 4px;
+    font: 600 13.5px/1.3 Georgia, serif; color: #222; border-radius: 4px;
+  }
+  .cr-bk-label:focus { outline: 2px solid var(--cr-ac); background: #fff; }
+  .cr-bk-val {
+    width: 100%; border: 1px solid transparent; border-bottom: 1px solid #e2e6e4;
+    background: #fcfdfd; padding: 5px 8px; border-radius: 4px;
+    font: 14px/1.45 Georgia, serif; color: #1d2321;
+  }
+  .cr-bk-val:hover { border-color: #d5d9d7; background: #fff; }
+  .cr-bk-val:focus { outline: 2px solid var(--cr-ac); border-color: var(--cr-ac); background: #fff; }
+  textarea.cr-bk-val { min-height: 78px; resize: vertical; border: 1px solid #e2e6e4; }
+  .cr-sec-actions { display: flex; gap: 6px; margin-top: 8px; }
+  .cr-endsec { margin-top: 18px; padding: 8px 0; }
+
+  /* Inline figures directly inside the document flow */
+  .cr-inline-figs { margin: 10px 0 6px 28px; display: flex; flex-direction: column; gap: 12px; }
+  .cr-inline-fig {
+    max-width: 540px; border: 1px solid #d5d9d7; border-left: 4px solid var(--cr-ac);
+    border-radius: 6px; padding: 10px; background: #fafcfb;
+  }
+  .cr-img-box { position: relative; display: inline-block; max-width: 100%; background: #fff; border: 1px solid #e8ecea; line-height: 0; }
+  .cr-img-box img { display: block; max-width: 100%; max-height: 360px; width: auto; height: auto; }
+  .cr-img-box svg.ann-svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  .cr-badge {
+    display: inline-flex; align-items: center; justify-content: center;
+    min-width: 1.45em; height: 1.45em; padding: 0 4px; border-radius: 999px;
+    color: #fff; font: 700 11px/1 system-ui, sans-serif; margin-right: 4px; vertical-align: middle;
+  }
+  .cr-legend {
+    display: flex; flex-wrap: wrap; gap: 6px 12px; margin-top: 6px;
+    padding: 5px 0; border-top: 1px solid #e2e6e4; border-bottom: 1px solid #e2e6e4;
+    font: 12px/1.35 system-ui, sans-serif; color: #333;
+  }
+  .cr-legend-item { display: inline-flex; align-items: center; gap: 4px; }
+
+  /* Object Photos Picker & Upload Zone */
+  .cr-plates-section { margin-top: 28px; padding-top: 18px; border-top: 2px solid var(--cr-ac); }
+  .cr-picker-strip {
+    display: flex; gap: 10px; overflow-x: auto; padding: 10px;
+    background: #f5f7f6; border: 1px solid #d5d9d7; border-radius: 8px; margin: 10px 0;
+  }
+  .cr-picker-item {
+    flex: 0 0 118px; border: 1px solid #d5d9d7; border-radius: 6px; padding: 6px;
+    background: #fff; display: flex; flex-direction: column; gap: 5px; align-items: stretch;
+  }
+  .cr-picker-item img { width: 100%; height: 74px; object-fit: cover; border-radius: 4px; }
+  .cr-picker-cap { font: 11px/1.2 system-ui, sans-serif; color: #4a5450; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cr-dropzone {
+    border: 2px dashed #b9c3bf; border-radius: 8px; padding: 18px;
+    text-align: center; color: #525d59; cursor: pointer; background: #fbfcfc;
+    font: 13.5px/1.4 system-ui, sans-serif; margin: 10px 0 18px;
+  }
+  .cr-dropzone:hover, .cr-dropzone.on { border-color: var(--cr-ac); background: #eef7f4; color: #1d2321; }
+
+  /* Visual Photo Plate Layout Groups */
+  .cr-page-divider {
+    display: flex; align-items: center; gap: 10px; margin: 18px 0 10px;
+    font: 600 11.5px/1 system-ui, sans-serif; text-transform: uppercase; letter-spacing: 0.05em; color: var(--cr-ac);
+  }
+  .cr-page-divider::after { content: ""; flex: 1; height: 1px; background: #d5d9d7; }
+  .cr-plate-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+  @media (max-width: 720px) { .cr-plate-grid { grid-template-columns: 1fr; } }
+  .cr-plate-grid.full { grid-template-columns: 1fr; }
+  .cr-plate {
+    border: 1px solid #d5d9d7; border-radius: 8px; padding: 10px; background: #fff;
+    display: flex; flex-direction: column; gap: 8px;
+  }
+  .cr-plate-overall { border: 2px solid color-mix(in srgb, var(--cr-ac) 50%, #d5d9d7); background: #fbfdfc; padding: 14px; }
+  .cr-plate-img-wrap {
+    position: relative; width: 100%; background: #f8f9f8; border: 1px solid #ebeef0;
+    border-radius: 5px; display: flex; align-items: center; justify-content: center; overflow: hidden;
+  }
+  .cr-plate-img-inner { position: relative; display: inline-block; max-width: 100%; line-height: 0; }
+  .cr-plate-img-inner img { display: block; max-width: 100%; max-height: 280px; width: auto; height: auto; }
+  .cr-plate-grid.full .cr-plate-img-inner img,
+  .cr-plate-overall > .cr-plate-img-wrap .cr-plate-img-inner img { max-height: 460px; }
+  .cr-plate-img-inner svg.ann-svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  .cr-plate-cap-row { display: flex; align-items: center; gap: 6px; font: 12.5px system-ui, sans-serif; }
+  .cr-plate-cap-row input { flex: 1; min-width: 0; padding: 5px 8px; border: 1px solid #d5d9d7; border-radius: 5px; font-size: 13px; }
+  .cr-plate-ctrl-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font: 12px system-ui, sans-serif; }
+  .cr-plate-ctrl-row select { padding: 3px 6px; border: 1px solid #d5d9d7; border-radius: 5px; font-size: 12px; background: #fff; max-width: 190px; }
+  .cr-det-group {
+    margin-top: 8px; padding-top: 10px; border-top: 1px dashed #c7d1cd;
+  }
+  .cr-det-group-title { font: 600 12px system-ui, sans-serif; color: var(--cr-ac); margin-bottom: 8px; }
+  .cr-det-tag { font: 600 11.5px system-ui, sans-serif; color: var(--cr-ac); }
+
+  /* Annotation Modal */
+  .cr-modal-bg { position: fixed; inset: 0; background: rgba(0,0,0,0.62); z-index: 60; display: none; align-items: center; justify-content: center; padding: 16px; }
+  .cr-modal-bg.open { display: flex; }
+  .cr-modal {
+    background: #fff; border-radius: 10px; width: min(1140px, 96vw); height: min(840px, 92vh);
+    display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 16px 48px rgba(0,0,0,0.35);
+    font-family: system-ui, -apple-system, sans-serif;
+  }
+  .cr-m-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 10px 14px; border-bottom: 1px solid #d5d9d7; background: #f8faf9; }
+  .cr-m-bar .sep { width: 1px; height: 22px; background: #d5d9d7; margin: 0 4px; }
+  .cr-m-bar button.on { background: var(--cr-ac); color: #fff; border-color: var(--cr-ac); }
+  .cr-sw { width: 22px; height: 22px; border-radius: 50%; border: 2px solid transparent; padding: 0; cursor: pointer; }
+  .cr-sw.on { border-color: #1d2321; transform: scale(1.15); }
+  .cr-m-body { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 300px; }
+  @media (max-width: 780px) { .cr-m-body { grid-template-columns: 1fr; grid-template-rows: 1fr 220px; } }
+  .cr-m-stage { position: relative; background: #1e2220; display: flex; align-items: center; justify-content: center; overflow: hidden; user-select: none; padding: 12px; }
+  .cr-m-wrap { position: relative; display: inline-block; line-height: 0; max-width: 100%; max-height: 100%; }
+  .cr-m-wrap img { display: block; max-width: 100%; max-height: calc(min(840px, 92vh) - 100px); width: auto; height: auto; pointer-events: none; }
+  .cr-m-wrap svg { position: absolute; inset: 0; width: 100%; height: 100%; cursor: crosshair; touch-action: none; }
+  .cr-m-side { border-left: 1px solid #d5d9d7; overflow: auto; padding: 10px; background: #fff; display: flex; flex-direction: column; gap: 8px; }
+  .cr-m-item { border: 1px solid #d5d9d7; border-radius: 6px; padding: 8px; background: #fafbfa; }
+  .cr-m-item.sel { border-color: var(--cr-ac); background: #f0f8f5; }
+  .cr-m-item-h { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
+  .cr-m-item-h input[type="text"] { width: 46px; padding: 3px 4px; text-align: center; font-weight: 700; border: 1px solid #cbd2cf; border-radius: 4px; font-size: 12px; }
+  .cr-m-item input.note { width: 100%; font-size: 12px; padding: 5px 6px; margin-bottom: 5px; border: 1px solid #cbd2cf; border-radius: 4px; }
+  .cr-m-item select.det { width: 100%; font-size: 12px; padding: 4px 5px; border: 1px solid #cbd2cf; border-radius: 4px; background: #fff; }
+  .cr-m-empty { color: #5b6662; font-size: 12.5px; text-align: center; padding: 24px 10px; line-height: 1.5; }
+</style>
+
+<main id="main-content" class="cr-wrap">
+  <form
+    id="cr-builder-form"
+    method="post"
+    action="{% if report %}/objects/{{ obj.id }}/condition-reports/{{ report.id }}/edit{% else %}/objects/{{ obj.id }}/condition-reports/builder{% endif %}"
+    enctype="multipart/form-data"
+  >
+    <input type="hidden" name="report_data_json" id="cr-data-input" value="">
+    <input type="hidden" name="status" id="cr-status-input" value="{{ report.status if report else 'final' }}">
+    <input type="hidden" name="after_save" id="cr-after-save-input" value="finish">
+
+    {# Sticky Top Studio Bar #}
+    <div class="cr-topbar">
+      <div class="cr-topbar-row">
+        <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+          <a href="/objects/{{ obj.id }}?tab=condition" class="btn btn-sm">&larr; Back to {{ obj.accession_number }}</a>
+          <h1 style="margin:0;font-size:19px;">
+            {% if report %}Edit Condition Report{% else %}New Condition Report{% endif %}
+          </h1>
+          {% set rep_status = report.status if report else 'draft' %}
+          <span class="cr-status-pill {% if rep_status == 'draft' %}cr-status-draft{% else %}cr-status-final{% endif %}">
+            {{ rep_status }}
+          </span>
+          <span id="cr-photo-stat" style="font-size:12.5px;color:var(--text-secondary);"></span>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button type="submit" class="btn" onclick="prepareCrSubmit('draft', 'draft')">Save draft</button>
+          <button type="submit" class="btn" onclick="prepareCrSubmit('final', 'print')">Save &amp; print PDF</button>
+          <button type="submit" class="btn btn-primary" onclick="prepareCrSubmit('final', 'finish')">Save report</button>
+        </div>
+      </div>
+
+      {% if flash_message %}
+      <div class="flash-banner" role="status" style="margin-top:10px;margin-bottom:0;">{{ flash_message }}</div>
+      {% endif %}
+      {% if error_message %}
+      <div class="flash-banner error" role="alert" style="margin-top:10px;margin-bottom:0;">{{ error_message }}</div>
+      {% endif %}
+
+      <div class="cr-meta-grid">
+        <div>
+          <label for="cr-meta-title">Document title</label>
+          <input id="cr-meta-title" type="text" name="title" class="form-control" maxlength="255" value="{{ report.title if report and report.title else 'Condition Report' }}">
+        </div>
+        <div>
+          <label for="cr-meta-condition">Overall condition</label>
+          <select id="cr-meta-condition" name="overall_condition" class="form-control">
+            {% for opt in condition_options %}
+            <option value="{{ opt }}" {% if current_condition == opt %}selected{% endif %}>{{ opt }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div>
+          <label for="cr-meta-priority">Priority</label>
+          <select id="cr-meta-priority" name="priority" class="form-control">
+            {% for pri in priorities %}
+            <option value="{{ pri }}" {% if (report.priority if report else 'Low') == pri %}selected{% endif %}>{{ pri }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div>
+          <label for="cr-meta-next-check">Next check date</label>
+          <input id="cr-meta-next-check" type="date" name="next_check_date" class="form-control" value="{{ report.next_check_date.isoformat() if report and report.next_check_date else '' }}">
+        </div>
+        <div style="padding-bottom:4px;">
+          <label style="display:flex;align-items:center;gap:6px;cursor:pointer;margin:0;white-space:nowrap;">
+            <input type="checkbox" name="needs_conservation" value="true" {% if obj.needs_conservation %}checked{% endif %} style="width:16px;height:16px;accent-color:var(--accent);">
+            <span style="font-size:12.5px;color:var(--text);">Needs conservation</span>
+          </label>
+        </div>
+      </div>
+
+      <details style="margin-top:10px;font-size:12.5px;">
+        <summary style="cursor:pointer;color:var(--text-secondary);font-weight:500;">Attach external scan / PDF to this report (optional)</summary>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:8px;">
+          <div>
+            <label for="cr-meta-att" style="display:block;font-size:11.5px;color:var(--text-secondary);margin-bottom:2px;">File (up to 250 MB)</label>
+            <input id="cr-meta-att" type="file" name="attachment" class="form-control" style="font-size:12.5px;padding:4px 6px;">
+          </div>
+          <div>
+            <label for="cr-meta-att-title" style="display:block;font-size:11.5px;color:var(--text-secondary);margin-bottom:2px;">Attachment title</label>
+            <input id="cr-meta-att-title" type="text" name="attachment_title" class="form-control" maxlength="255" placeholder="Defaults to report number &amp; date">
+          </div>
+        </div>
+      </details>
+    </div>
+
+    {# Full-Width Document Canvas Sheet #}
+    <div class="cr-canvas" id="cr-canvas">
+      <div class="cr-lh-preview" id="cr-lh-preview"></div>
+      <div class="cr-doc-title-row">
+        <div id="cr-doc-heading-display" style="font:600 24px/1.2 Georgia, serif;color:#111;">{{ report.title if report and report.title else 'Condition Report' }}</div>
+        {% if report %}
+        <a href="/objects/{{ obj.id }}/condition-reports/{{ report.id }}/print" class="cr-mini-btn" style="text-decoration:none;">Open Print / PDF View</a>
+        {% endif %}
+      </div>
+
+      <details class="cr-details-box cr-ui-font">
+        <summary>Customize report letterhead &amp; accent color</summary>
+        <div class="cr-lh-grid">
+          <div>
+            <label for="stg-ac">Accent color</label>
+            <div class="cr-color-row">
+              <input type="color" id="stg-ac" value="{{ report_data.ac or '#2f7a68' }}">
+              <span style="font-size:12px;color:#5b6662;">Used for headings &amp; print rules</span>
+            </div>
+          </div>
+          <div>
+            <label for="stg-lh0">Studio / Company name</label>
+            <input type="text" id="stg-lh0" value="">
+          </div>
+          <div>
+            <label for="stg-lh1">Address</label>
+            <input type="text" id="stg-lh1" value="">
+          </div>
+          <div>
+            <label for="stg-lh2">Phone</label>
+            <input type="text" id="stg-lh2" value="">
+          </div>
+          <div>
+            <label for="stg-lh3">Email</label>
+            <input type="text" id="stg-lh3" value="">
+          </div>
+          <div>
+            <label for="stg-lh4">Website</label>
+            <input type="text" id="stg-lh4" value="">
+          </div>
+        </div>
+      </details>
+
+      {# Sections & Fields Canvas #}
+      <div id="cr-form-sections"></div>
+
+      {# Photo Plates Canvas Section #}
+      <section class="cr-plates-section" id="cr-tray" aria-label="Photo plates">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+          <h2 style="margin:0;font:600 18px/1.2 Georgia, serif;color:var(--cr-ac);">Photo Plates</h2>
+          <div class="cr-ui-font" style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button type="button" class="cr-mini-btn" id="cr-add-all-obj-photos">+ Add all object photos</button>
+          </div>
+        </div>
+
+        <div class="cr-ui-font" style="margin-top:8px;">
+          <div style="font-size:12px;font-weight:600;color:#4a5450;">Existing photos on {{ obj.accession_number }} (click to include in report)</div>
+          <div class="cr-picker-strip" id="cr-obj-picker"></div>
+        </div>
+
+        <div class="cr-dropzone" id="cr-dz" tabindex="0" role="button" aria-label="Upload new photos to object and report">
+          <strong>Drop new photos here</strong> or click to upload directly to this object &amp; report<br>
+          <span style="font-size:12px;color:#5b6662;">Saved straight to disk with thumbnails &amp; previews. Drag any photo card onto a field above to place it inline.</span>
+        </div>
+        <input type="file" id="cr-file-input" multiple accept="image/*" aria-label="Choose image files to upload" hidden>
+        <div id="cr-upload-msg" class="cr-ui-font" role="status" style="font-size:12.5px;margin-bottom:8px;color:var(--cr-ac);"></div>
+
+        <div id="cr-plates-list"></div>
+      </section>
+    </div>
+  </form>
+</main>
+
+{# Non-Destructive SVG Vector Annotation Modal #}
+<div class="cr-modal-bg" id="ann-modal" role="dialog" aria-modal="true" aria-labelledby="ann-modal-title">
+  <div class="cr-modal">
+    <div class="cr-m-bar">
+      <strong id="ann-modal-title" style="margin-right:4px;">Annotate Photo</strong>
+      <button type="button" class="cr-mini-btn on" data-tool="pin">Pin</button>
+      <button type="button" class="cr-mini-btn" data-tool="circle">Circle</button>
+      <button type="button" class="cr-mini-btn" data-tool="rect">Box</button>
+      <button type="button" class="cr-mini-btn" data-tool="arrow">Arrow</button>
+      <button type="button" class="cr-mini-btn" data-tool="free">Draw</button>
+      <span class="sep"></span>
+      <button type="button" class="cr-sw on" data-col="#d93025" style="background:#d93025" title="Red" aria-label="Red"></button>
+      <button type="button" class="cr-sw" data-col="#e67c00" style="background:#e67c00" title="Orange" aria-label="Orange"></button>
+      <button type="button" class="cr-sw" data-col="#1a73e8" style="background:#1a73e8" title="Blue" aria-label="Blue"></button>
+      <button type="button" class="cr-sw" data-col="#1e8e3e" style="background:#1e8e3e" title="Green" aria-label="Green"></button>
+      <button type="button" class="cr-sw" data-col="#8e24aa" style="background:#8e24aa" title="Purple" aria-label="Purple"></button>
+      <button type="button" class="cr-sw" data-col="#202124" style="background:#202124" title="Black" aria-label="Black"></button>
+      <span class="sep"></span>
+      <button type="button" class="cr-mini-btn" id="ann-undo">Undo</button>
+      <button type="button" class="cr-mini-btn" id="ann-clr">Clear all</button>
+      <span style="flex:1"></span>
+      <button type="button" class="btn btn-primary btn-sm" id="ann-done">Done</button>
+    </div>
+    <div class="cr-m-body">
+      <div class="cr-m-stage">
+        <div class="cr-m-wrap" id="ann-wrap">
+          <img id="ann-img" alt="Photo being annotated">
+          <svg id="ann-svg"></svg>
+        </div>
+      </div>
+      <div class="cr-m-side" id="ann-list"></div>
+    </div>
+  </div>
+</div>
+
+<script type="application/json" id="cr-initial-data">{{ report_data | tojson }}</script>
+<script type="application/json" id="cr-initial-object-images">{{ object_images | tojson }}</script>
+<script>
+(() => {
+  const OBJECT_ID = {{ obj.id }};
+  const UPLOAD_URL = `/objects/${OBJECT_ID}/condition-reports/upload-photo`;
+  const DEF_AC = "#2f7a68";
+
+  const $ = s => document.querySelector(s);
+  const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const uid = p => p + "_" + Math.random().toString(36).slice(2, 10);
+
+  let D = JSON.parse($("#cr-initial-data").textContent || "{}");
+  let OBJ_IMGS = JSON.parse($("#cr-initial-object-images").textContent || "[]");
+  if (!Array.isArray(D.lh)) D.lh = ["", "", "", "", ""];
+  while (D.lh.length < 5) D.lh.push("");
+  if (!D.ac) D.ac = DEF_AC;
+  if (!Array.isArray(D.s)) D.s = [];
+  if (!Array.isArray(D.p)) D.p = [];
+
+  const P = id => D.p.find(p => p.id === id);
+  const allBlockOptions = () => {
+    const out = [];
+    D.s.forEach(s => s.b.forEach(b => out.push({ id: b.id, label: `${s.t || "Section"} › ${b.l || "Field"}` })));
+    return out;
+  };
+
+  function serializeForSubmit() {
+    const cleanPhotos = D.p.map(p => ({
+      id: p.id,
+      image_id: p.image_id,
+      cap: p.cap || "",
+      lay: p.lay || "g",
+      at: p.at || null,
+      ann: Array.isArray(p.ann) ? p.ann : []
+    }));
+    return JSON.stringify({ lh: D.lh, ac: D.ac, s: D.s, p: cleanPhotos });
+  }
+
+  window.prepareCrSubmit = function (status, afterSave) {
+    $("#cr-status-input").value = status;
+    $("#cr-after-save-input").value = afterSave;
+    $("#cr-data-input").value = serializeForSubmit();
+  };
+
+  $("#cr-builder-form").addEventListener("submit", () => {
+    $("#cr-data-input").value = serializeForSubmit();
+  });
+
+  $("#cr-meta-title").addEventListener("input", e => {
+    $("#cr-doc-heading-display").textContent = e.target.value.trim() || "Condition Report";
+  });
+
+  function syncSettingsUI() {
+    $(".cr-wrap").style.setProperty("--cr-ac", D.ac || DEF_AC);
+    $("#stg-ac").value = D.ac || DEF_AC;
+    for (let i = 0; i < 5; i++) {
+      const el = $("#stg-lh" + i);
+      if (el) el.value = D.lh[i] || "";
+    }
+    const lines = D.lh.filter(x => x && x.trim());
+    $("#cr-lh-preview").innerHTML = lines.length
+      ? lines.map((l, idx) => idx === 0 ? `<strong>${esc(l)}</strong>` : esc(l)).join("<br>")
+      : `<span style="color:#88928f;font-style:italic;">No studio letterhead set — configure in Settings or expand below</span>`;
+  }
+
+  // Exact figure numbering & Overall+Details grouping from CR_Generator_2.html
+  function nums() {
+    const m = new Map(), ids = new Set(), detOf = new Map();
+    let n = 0;
+    D.s.forEach(s => s.b.forEach(b => {
+      ids.add(b.id);
+      D.p.filter(p => p.at === b.id).forEach(p => m.set(p, ++n));
+    }));
+    const rawTray = D.p.filter(p => !(p.at && ids.has(p.at)));
+    const trayIds = new Set(rawTray.map(p => p.id));
+    rawTray.forEach(p => {
+      if (p.lay !== "o" || !p.ann?.length) return;
+      p.ann.forEach(a => {
+        if (!a.detailId || a.detailId === p.id || !trayIds.has(a.detailId)) return;
+        if (!detOf.has(a.detailId)) detOf.set(a.detailId, { parent: p, labels: [], colors: [] });
+        const info = detOf.get(a.detailId);
+        if (info.parent === p) { info.labels.push(a.label); info.colors.push(a.color); }
+      });
+    });
+    const tray = [];
+    rawTray.forEach(p => {
+      if (detOf.has(p.id)) return;
+      m.set(p, ++n);
+      tray.push(p);
+      if (p.lay === "o" && p.ann?.length) {
+        const seen = new Set();
+        p.ann.forEach(a => {
+          if (!a.detailId || seen.has(a.detailId)) return;
+          const info = detOf.get(a.detailId);
+          if (info && info.parent === p) {
+            seen.add(a.detailId);
+            const dp = P(a.detailId);
+            if (dp) m.set(dp, ++n);
+          }
+        });
+      }
+    });
+    return [m, tray, detOf, ids];
+  }
+
+  function annDims(p) {
+    const w = p.w || 1200, h = p.h || 900;
+    return w >= h ? [1000, Math.round(1000 * h / w)] : [Math.round(1000 * w / h), 1000];
+  }
+  function annSVGInner(p, selId) {
+    if (!p.ann?.length) return "";
+    const [vw, vh] = annDims(p), u = Math.max(vw, vh);
+    const sw = u * 0.005, r = u * 0.018, fs = u * 0.022;
+    const cols = [...new Set(p.ann.filter(a => a.type === "arrow").map(a => a.color))];
+    let defs = "<defs>";
+    cols.forEach((c, i) => {
+      defs += `<marker id="ah-${p.id}-${i}" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,1 L10,5 L0,9 z" fill="${c}"/></marker>`;
+    });
+    defs += "</defs>";
+    const badge = (x, y, a) => `<g data-aid="${a.id}"><circle cx="${x}" cy="${y}" r="${r}" fill="${a.color}" stroke="#fff" stroke-width="${sw * 0.7}"${a.id === selId ? ' filter="drop-shadow(0 0 4px #000)"' : ""}/><text x="${x}" y="${y}" fill="#fff" font-size="${fs}" font-weight="700" font-family="system-ui,sans-serif" text-anchor="middle" dominant-baseline="central">${esc(a.label)}</text></g>`;
+    return defs + p.ann.map(a => {
+      const hl = a.id === selId ? ` stroke-dasharray="${sw * 2} ${sw}"` : "";
+      if (a.type === "pin") return badge(a.x * vw, a.y * vh, a);
+      if (a.type === "circle") {
+        const cx = ((a.x1 + a.x2) / 2) * vw, cy = ((a.y1 + a.y2) / 2) * vh, rx = Math.abs(a.x2 - a.x1) * vw / 2, ry = Math.abs(a.y2 - a.y1) * vh / 2;
+        return `<g data-aid="${a.id}"><ellipse cx="${cx}" cy="${cy}" rx="${rx}" ry="${ry}" fill="${a.color}18" stroke="${a.color}" stroke-width="${sw}"${hl}/>${badge(cx - rx * 0.7, cy - ry * 0.7, a)}</g>`;
+      }
+      if (a.type === "rect") {
+        const x = Math.min(a.x1, a.x2) * vw, y = Math.min(a.y1, a.y2) * vh, w = Math.abs(a.x2 - a.x1) * vw, h = Math.abs(a.y2 - a.y1) * vh;
+        return `<g data-aid="${a.id}"><rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${a.color}18" stroke="${a.color}" stroke-width="${sw}"${hl}/>${badge(x, y, a)}</g>`;
+      }
+      if (a.type === "arrow") {
+        const ci = cols.indexOf(a.color);
+        return `<g data-aid="${a.id}"><line x1="${a.x1 * vw}" y1="${a.y1 * vh}" x2="${a.x2 * vw}" y2="${a.y2 * vh}" stroke="${a.color}" stroke-width="${sw}" marker-end="url(#ah-${p.id}-${ci})"${hl}/>${badge(a.x1 * vw, a.y1 * vh, a)}</g>`;
+      }
+      if (a.type === "free" && a.pts?.length) {
+        const d = a.pts.map(([x, y], i) => (i ? "L" : "M") + (x * vw).toFixed(1) + "," + (y * vh).toFixed(1)).join(" ");
+        return `<g data-aid="${a.id}"><path d="${d}" fill="none" stroke="${a.color}" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round"${hl}/>${badge(a.pts[0][0] * vw, a.pts[0][1] * vh, a)}</g>`;
+      }
+      return "";
+    }).join("");
+  }
+  function annSVG(p) {
+    if (!p.ann?.length) return "";
+    const [vw, vh] = annDims(p);
+    return `<svg class="ann-svg" viewBox="0 0 ${vw} ${vh}" preserveAspectRatio="xMidYMid meet">${annSVGInner(p)}</svg>`;
+  }
+  function legendHTML(p) {
+    const notes = (p.ann || []).filter(a => a.note && a.note.trim());
+    if (!notes.length) return "";
+    return `<div class="cr-legend">${notes.map(a => `<span class="cr-legend-item"><span class="cr-badge" style="background:${a.color};margin:0">${esc(a.label)}</span>${esc(a.note)}</span>`).join("")}</div>`;
+  }
+
+  function buildObjectPicker() {
+    const includedIds = new Set(D.p.map(p => p.image_id));
+    if (!OBJ_IMGS.length) {
+      $("#cr-obj-picker").innerHTML = `<div style="font-size:12.5px;color:#5b6662;padding:6px;">No photos attached to this object yet. Drop or upload photos below.</div>`;
+      return;
+    }
+    $("#cr-obj-picker").innerHTML = OBJ_IMGS.map(im => {
+      const added = includedIds.has(im.image_id);
+      return `<div class="cr-picker-item">
+        <img src="${esc(im.thumb_url)}" alt="${esc(im.caption || im.filename)}">
+        <div class="cr-picker-cap" title="${esc(im.caption || im.filename)}">${esc(im.caption || im.filename)}</div>
+        <button type="button" class="cr-mini-btn" data-pick-img="${im.image_id}" style="${added ? "background:#e6f4f0;border-color:#9fd0c3;color:#1f5f50;" : ""}">${added ? "✓ Add again" : "+ Add"}</button>
+      </div>`;
+    }).join("");
+  }
+
+  function addObjectImageToReport(imageId) {
+    const im = OBJ_IMGS.find(x => x.image_id === imageId);
+    if (!im) return;
+    D.p.push({
+      id: uid("p"),
+      image_id: im.image_id,
+      preview_url: im.preview_url,
+      full_url: im.full_url,
+      thumb_url: im.thumb_url,
+      w: im.w,
+      h: im.h,
+      cap: im.caption || "",
+      lay: "g",
+      at: null,
+      ann: []
+    });
+    buildAll();
+  }
+
+  function plateCardHTML(p, N, detOf, ids, blockOpts, opts = {}) {
+    const figNum = N.get(p) || "";
+    const lk = detOf.get(p.id);
+    const ac = p.ann?.length || 0;
+    const isInline = ids.has(p.at);
+    const badgePrefix = lk ? lk.labels.map((lb, i) => `<span class="cr-badge" style="background:${lk.colors[i] || "#d93025"}">${esc(lb)}</span>`).join("") : "";
+    const placeOptions = `<option value="">Photo Plates</option>` + blockOpts.map(o => `<option value="${esc(o.id)}"${p.at === o.id ? " selected" : ""}>Under: ${esc(o.label.slice(0, 34))}</option>`).join("");
+    const laySelect = isInline ? "" : `<select data-l="${p.id}" aria-label="Layout for figure ${figNum}">
+      <option value="g"${p.lay === "g" ? " selected" : ""}>4 per page</option>
+      <option value="f"${p.lay === "f" ? " selected" : ""}>Full page</option>
+      <option value="o"${p.lay === "o" ? " selected" : ""}>Overall + Details</option>
+    </select>`;
+
+    return `<div class="${opts.inline ? "cr-inline-fig" : "cr-plate"}" data-pid="${p.id}">
+      <div class="${opts.inline ? "cr-img-box" : "cr-plate-img-wrap"}" data-h title="Drag to reorder or place under a field">
+        ${opts.inline
+          ? `<img src="${esc(p.preview_url || p.full_url)}" draggable="false" alt="${esc(p.cap || "Report figure")}">${annSVG(p)}`
+          : `<div class="cr-plate-img-inner"><img src="${esc(p.preview_url || p.full_url)}" draggable="false" alt="${esc(p.cap || "Report figure")}">${annSVG(p)}</div>`
+        }
+      </div>
+      ${legendHTML(p)}
+      <div class="cr-plate-cap-row">
+        <span style="white-space:nowrap;font-weight:700;color:#222;">${badgePrefix}Figure ${figNum}:</span>
+        <input type="text" value="${esc(p.cap)}" placeholder="Caption" data-c="${p.id}" aria-label="Caption for figure ${figNum}">
+      </div>
+      ${lk ? `<div class="cr-det-tag">Detail ${esc(lk.labels.join(", "))} of Fig. ${N.get(lk.parent) || ""}</div>` : ""}
+      <div class="cr-plate-ctrl-row cr-ui-font">
+        <span class="cr-handle" data-h title="Drag photo">⋮⋮</span>
+        ${laySelect}
+        <select data-place="${p.id}" aria-label="Placement for figure ${figNum}">${placeOptions}</select>
+        <button type="button" class="cr-mini-btn" data-ann="${p.id}">${ac ? `✎ Annotate (${ac})` : "✎ Annotate"}</button>
+        ${isInline ? `<button type="button" class="cr-mini-btn" data-unp="${p.id}">To plates</button>` : ""}
+        <button type="button" class="cr-mini-btn danger" data-x="${p.id}" aria-label="Remove figure ${figNum} from report" title="Remove from report">✕</button>
+      </div>
+    </div>`;
+  }
+
+  function buildAll() {
+    syncSettingsUI();
+    buildObjectPicker();
+    const [N, tray, detOf, ids] = nums();
+    const blockOpts = allBlockOptions();
+
+    // 1. Render sections & fields directly in document canvas order
+    $("#cr-form-sections").innerHTML = D.s.map((s, i) => {
+      const blocksHtml = s.b.map((b, j) => {
+        const inlinePhotos = D.p.filter(p => p.at === b.id);
+        const inlineHtml = inlinePhotos.length
+          ? `<div class="cr-inline-figs">${inlinePhotos.map(p => plateCardHTML(p, N, detOf, ids, blockOpts, { inline: true })).join("")}</div>`
+          : "";
+        if (b.t === "area") {
+          return `<div class="cr-bk cr-bk-area" data-bid="${b.id}">
+            <div class="cr-bk-area-head">
+              <span class="cr-handle" data-h title="Drag to reorder field">⋮⋮</span>
+              <input type="text" class="cr-bk-label" value="${esc(b.l)}" placeholder="Heading" data-bl="${i}:${j}" aria-label="Field label">
+              <button type="button" class="cr-mini-btn danger" data-bx="${i}:${j}" aria-label="Remove field" title="Remove field">✕</button>
+            </div>
+            <textarea class="cr-bk-val" data-bv="${i}:${j}" aria-label="${esc(b.l || "Text block")}">${esc(b.v)}</textarea>
+            ${inlineHtml}
+          </div>`;
+        }
+        return `<div class="cr-bk" data-bid="${b.id}">
+          <div class="cr-bk-line">
+            <span class="cr-handle" data-h title="Drag to reorder field">⋮⋮</span>
+            <input type="text" class="cr-bk-label" value="${esc(b.l)}" placeholder="Label" data-bl="${i}:${j}" aria-label="Field label">
+            <div class="cr-bk-val-wrap">
+              <input type="${b.t === "date" ? "date" : "text"}" class="cr-bk-val" value="${esc(b.v)}" data-bv="${i}:${j}" aria-label="${esc(b.l || "Field value")}">
+            </div>
+            <button type="button" class="cr-mini-btn danger" data-bx="${i}:${j}" aria-label="Remove field" title="Remove field">✕</button>
+          </div>
+          ${inlineHtml}
+        </div>`;
+      }).join("");
+
+      return `<div class="cr-sec" data-sid="${s.id}">
+        <div class="cr-sec-head">
+          <span class="cr-handle" data-h title="Drag to reorder section">⋮⋮</span>
+          <input type="text" class="cr-sec-title" value="${esc(s.t)}" data-st="${i}" aria-label="Section title">
+          <label class="cr-pb-lbl"><input type="checkbox" data-pb="${i}"${s.pb ? " checked" : ""}> New page</label>
+          <button type="button" class="cr-mini-btn danger" data-sx="${i}" aria-label="Remove section" title="Remove section">✕</button>
+        </div>
+        ${blocksHtml}
+        <div class="cr-sec-actions cr-ui-font">
+          <button type="button" class="cr-mini-btn" data-add="${i}:line">+ Field</button>
+          <button type="button" class="cr-mini-btn" data-add="${i}:area">+ Text box</button>
+        </div>
+      </div>`;
+    }).join("") + `<div class="cr-endsec cr-ui-font" id="cr-endsec"><button type="button" class="cr-mini-btn" data-sa="1">+ Add section</button></div>`;
+
+    // 2. Group plate photos visually just like the printed PDF pages
+    const groups = [];
+    let buf = [];
+    const flush = () => { if (buf.length) { groups.push({ t: "g", ps: buf }); buf = []; } };
+    for (const p of tray) {
+      if (p.lay === "f") { flush(); groups.push({ t: "f", ps: [p] }); }
+      else if (p.lay === "o") {
+        flush();
+        const dets = [], seen = new Set();
+        (p.ann || []).forEach(a => {
+          if (!a.detailId || seen.has(a.detailId)) return;
+          const info = detOf.get(a.detailId);
+          if (info && info.parent === p) {
+            seen.add(a.detailId);
+            const dp = P(a.detailId);
+            if (dp) dets.push(dp);
+          }
+        });
+        groups.push({ t: "o", p, dets });
+      } else {
+        buf.push(p);
+        if (buf.length === 4) flush();
+      }
+    }
+    flush();
+
+    if (!groups.length) {
+      $("#cr-plates-list").innerHTML = `<div class="cr-ui-font" style="color:#5b6662;font-size:13px;padding:10px 0;">No photo plates added yet. Pick existing object photos above or upload new photos.</div>`;
+    } else {
+      $("#cr-plates-list").innerHTML = groups.map((g, gi) => {
+        if (g.t === "o") {
+          const detHtml = g.dets.length
+            ? `<div class="cr-det-group">
+                <div class="cr-det-group-title">Linked Detail Photos (${g.dets.length}) — printed with Overall Fig. ${N.get(g.p)}</div>
+                <div class="cr-plate-grid">${g.dets.map(dp => plateCardHTML(dp, N, detOf, ids, blockOpts)).join("")}</div>
+               </div>`
+            : `<div class="cr-ui-font" style="font-size:12px;color:#5b6662;margin-top:6px;">Tip: click <b>✎ Annotate</b> and link annotations to other plate photos to group them here.</div>`;
+          return `<div class="cr-page-divider">Photo Page ${gi + 1} · Overall + Details</div>
+            <div class="cr-plate-overall">
+              ${plateCardHTML(g.p, N, detOf, ids, blockOpts)}
+              ${detHtml}
+            </div>`;
+        }
+        if (g.t === "f") {
+          return `<div class="cr-page-divider">Photo Page ${gi + 1} · Full Page</div>
+            <div class="cr-plate-grid full">${g.ps.map(p => plateCardHTML(p, N, detOf, ids, blockOpts)).join("")}</div>`;
+        }
+        return `<div class="cr-page-divider">Photo Page ${gi + 1} · Grid (${g.ps.length} of 4)</div>
+          <div class="cr-plate-grid">${g.ps.map(p => plateCardHTML(p, N, detOf, ids, blockOpts)).join("")}</div>`;
+      }).join("");
+    }
+
+    const total = D.p.length;
+    const platePages = groups.length;
+    $("#cr-photo-stat").textContent = total ? `${total} photo${total === 1 ? "" : "s"} · ${platePages} plate page${platePages === 1 ? "" : "s"}` : "";
+  }
+
+  // Event delegation on Document Canvas
+  const canvas = $("#cr-canvas");
+  canvas.addEventListener("input", e => {
+    const id = e.target.id;
+    if (id === "stg-ac") { D.ac = e.target.value; syncSettingsUI(); return; }
+    if (id && id.startsWith("stg-lh")) { D.lh[+id.replace("stg-lh", "")] = e.target.value; syncSettingsUI(); return; }
+    const d = e.target.dataset;
+    if (d.bv) { const [i, j] = d.bv.split(":"); D.s[i].b[j].v = e.target.value; }
+    else if (d.bl) { const [i, j] = d.bl.split(":"); D.s[i].b[j].l = e.target.value; }
+    else if (d.st) { D.s[d.st].t = e.target.value; }
+    else if (d.c) { const p = P(d.c); if (p) p.cap = e.target.value; }
+  });
+  canvas.addEventListener("change", e => {
+    const d = e.target.dataset;
+    if (d.pb != null) { D.s[d.pb].pb = e.target.checked; }
+    else if (d.l) { const p = P(d.l); if (p) { p.lay = e.target.value; buildAll(); } }
+    else if (d.place) { const p = P(d.place); if (p) { p.at = e.target.value || null; buildAll(); } }
+  });
+  canvas.addEventListener("click", e => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    const d = b.dataset;
+    if (b.id === "cr-add-all-obj-photos") {
+      const present = new Set(D.p.map(p => p.image_id));
+      OBJ_IMGS.forEach(im => { if (!present.has(im.image_id)) addObjectImageToReport(im.image_id); });
+      return;
+    }
+    if (d.pickImg) { addObjectImageToReport(Number(d.pickImg)); return; }
+    if (d.add) {
+      const [i, t] = d.add.split(":");
+      D.s[i].b.push({ id: uid("b"), k: "", l: t === "area" ? "Notes" : "New field", t, v: "" });
+      buildAll();
+    } else if (d.bx) {
+      const [i, j] = d.bx.split(":").map(Number);
+      const removed = D.s[i].b.splice(j, 1)[0];
+      if (removed) D.p.forEach(p => { if (p.at === removed.id) p.at = null; });
+      buildAll();
+    } else if (d.sx) {
+      if (!confirm("Remove this section and its fields?")) return;
+      const removed = D.s.splice(+d.sx, 1)[0];
+      if (removed) {
+        const bids = new Set(removed.b.map(x => x.id));
+        D.p.forEach(p => { if (bids.has(p.at)) p.at = null; });
+      }
+      buildAll();
+    } else if (d.sa) {
+      D.s.push({ id: uid("s"), t: "New section", pb: false, b: [] });
+      buildAll();
+    } else if (d.x) {
+      D.p = D.p.filter(p => p.id !== d.x);
+      D.p.forEach(p => p.ann?.forEach(a => { if (a.detailId === d.x) a.detailId = null; }));
+      buildAll();
+    } else if (d.ann) {
+      openAnn(d.ann);
+    } else if (d.unp) {
+      const p = P(d.unp);
+      if (p) { p.at = null; buildAll(); }
+    }
+  });
+
+  // Upload new photos straight to disk via /upload-photo
+  const dz = $("#cr-dz"), fi = $("#cr-file-input"), msgEl = $("#cr-upload-msg");
+  dz.onclick = () => fi.click();
+  dz.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); fi.click(); } };
+  fi.onchange = e => { if (e.target.files?.length) uploadNewPhotos(e.target.files); e.target.value = ""; };
+
+  async function uploadNewPhotos(fileList) {
+    const fd = new FormData();
+    let count = 0;
+    for (const f of fileList) {
+      fd.append("file", f);
+      count++;
+    }
+    if (!count) return;
+    msgEl.style.color = "var(--cr-ac)";
+    msgEl.textContent = `Uploading ${count} photo${count === 1 ? "" : "s"}…`;
+    try {
+      const resp = await fetch(UPLOAD_URL, { method: "POST", body: fd });
+      const data = await resp.json();
+      if (Array.isArray(data.uploaded)) {
+        data.uploaded.forEach(im => {
+          if (!OBJ_IMGS.some(x => x.image_id === im.image_id)) OBJ_IMGS.push(im);
+          D.p.push({
+            id: uid("p"), image_id: im.image_id,
+            preview_url: im.preview_url, full_url: im.full_url, thumb_url: im.thumb_url,
+            w: im.w, h: im.h, cap: im.caption || "", lay: "g", at: null, ann: []
+          });
+        });
+      }
+      if (data.errors?.length) {
+        msgEl.style.color = "#b91c1c";
+        msgEl.textContent = data.errors.join(" · ");
+      } else {
+        msgEl.textContent = `Added ${data.uploaded?.length || 0} photo(s) to this object and report.`;
+      }
+      buildAll();
+    } catch {
+      msgEl.style.color = "#b91c1c";
+      msgEl.textContent = "Upload failed. Check your connection and try again.";
+    }
+  }
+
+  // Drag & Drop reordering (photos -> fields/plates, fields -> fields/sections, sections -> sections)
+  let dr = null, lastOver = null;
+  const clrDrag = () => {
+    dr = null; lastOver = null;
+    document.querySelectorAll("[draggable=true]").forEach(x => { x.draggable = false; });
+    document.querySelectorAll(".over,.dragging").forEach(x => x.classList.remove("over", "dragging"));
+    dz.classList.remove("on");
+  };
+  document.addEventListener("dragover", e => e.preventDefault());
+  document.addEventListener("drop", e => e.preventDefault());
+  document.addEventListener("mousedown", e => {
+    const h = e.target.closest?.("[data-h]");
+    if (h) {
+      const target = h.closest(".cr-inline-fig,.cr-plate,.cr-bk,.cr-sec");
+      if (target) target.draggable = true;
+    }
+  });
+  document.addEventListener("mouseup", () => {
+    document.querySelectorAll("[draggable=true]").forEach(x => { x.draggable = false; });
+  });
+  document.addEventListener("dragend", clrDrag);
+  canvas.addEventListener("dragstart", e => {
+    const t = e.target, c = t.classList;
+    if (!c) return;
+    dr = (c.contains("cr-plate") || c.contains("cr-inline-fig")) ? { k: "p", id: t.dataset.pid }
+      : c.contains("cr-bk") ? { k: "b", id: t.dataset.bid }
+      : c.contains("cr-sec") ? { k: "s", id: t.dataset.sid } : null;
+    if (!dr) return;
+    e.stopPropagation();
+    e.dataTransfer.effectAllowed = "move";
+    e.dataTransfer.setData("text/plain", dr.id);
+    setTimeout(() => t.classList.add("dragging"), 0);
+  });
+  canvas.addEventListener("dragover", e => {
+    e.preventDefault();
+    dz.classList.toggle("on", !dr && !!e.target.closest("#cr-dz"));
+    if (!dr) return;
+    const t = e.target.closest(dr.k === "p" ? ".cr-plate,.cr-inline-fig,.cr-bk,#cr-tray" : dr.k === "b" ? ".cr-bk,.cr-sec" : ".cr-sec,#cr-endsec");
+    if (lastOver !== t) { lastOver?.classList.remove("over"); t?.classList.add("over"); lastOver = t; }
+  });
+  canvas.addEventListener("drop", e => {
+    e.preventDefault();
+    if (!dr) {
+      dz.classList.remove("on");
+      if (e.dataTransfer.files?.length) uploadNewPhotos(e.dataTransfer.files);
+      return;
+    }
+    const t = e.target, { k, id } = dr;
+    const ids = new Set(D.s.flatMap(s => s.b.map(b => b.id)));
+    clrDrag();
+    if (k === "p") {
+      const p = P(id);
+      if (!p) return;
+      const ph = t.closest(".cr-plate,.cr-inline-fig");
+      const q = ph && ph.dataset.pid !== id ? P(ph.dataset.pid) : null;
+      const bk = t.closest(".cr-bk");
+      if (ph && !q) return;
+      if (q) {
+        const ti = D.p.indexOf(q);
+        p.at = ids.has(q.at) ? q.at : null;
+        D.p.splice(D.p.indexOf(p), 1);
+        D.p.splice(ti, 0, p);
+      } else if (bk || t.closest("#cr-tray")) {
+        p.at = bk ? bk.dataset.bid : null;
+        D.p.splice(D.p.indexOf(p), 1);
+        D.p.push(p);
+      } else return;
+    } else if (k === "b") {
+      const bk = t.closest(".cr-bk"), sc = t.closest(".cr-sec");
+      if (!sc || (bk && bk.dataset.bid === id)) return;
+      const ts = D.s.find(s => s.id === sc.dataset.sid);
+      const ti = bk ? ts.b.findIndex(x => x.id === bk.dataset.bid) : ts.b.length;
+      let b;
+      D.s.forEach(s => { const idx = s.b.findIndex(x => x.id === id); if (idx >= 0) [b] = s.b.splice(idx, 1); });
+      if (b) ts.b.splice(ti, 0, b);
+    } else {
+      const sc = t.closest(".cr-sec"), end = t.closest("#cr-endsec");
+      if (!sc && !end) return;
+      if (sc && sc.dataset.sid === id) return;
+      const ti = end ? D.s.length : D.s.findIndex(s => s.id === sc.dataset.sid);
+      const [s] = D.s.splice(D.s.findIndex(x => x.id === id), 1);
+      D.s.splice(ti, 0, s);
+    }
+    buildAll();
+  });
+
+  // --- SVG Vector Annotation Modal (ported from CR_Generator_2.html) ---
+  let annPid = null, annTool = "pin", annCol = "#d93025", annSel = null, annDrag = null;
+  const nextLabel = p => {
+    const used = new Set((p.ann || []).map(a => a.label));
+    for (let i = 0; i < 26; i++) { const c = String.fromCharCode(65 + i); if (!used.has(c)) return c; }
+    for (let i = 1; ; i++) if (!used.has(String(i))) return String(i);
+  };
+  function openAnn(pid) {
+    const p = P(pid); if (!p) return;
+    if (!p.ann) p.ann = [];
+    annPid = pid; annSel = null; annDrag = null;
+    $("#ann-img").src = p.preview_url || p.full_url;
+    $("#ann-modal").classList.add("open");
+    drawAnnModal();
+  }
+  function closeAnn() {
+    $("#ann-modal").classList.remove("open");
+    annPid = null; annSel = null; annDrag = null;
+    buildAll();
+  }
+  function drawAnnModal() {
+    const p = P(annPid); if (!p) return;
+    const [vw, vh] = annDims(p), svg = $("#ann-svg");
+    svg.setAttribute("viewBox", `0 0 ${vw} ${vh}`);
+    svg.innerHTML = annSVGInner(p, annSel);
+    const [N] = nums(), others = D.p.filter(x => x.id !== p.id && !x.at);
+    $("#ann-list").innerHTML = p.ann.length
+      ? p.ann.map(a => `<div class="cr-m-item${a.id === annSel ? " sel" : ""}" data-aid="${a.id}">
+          <div class="cr-m-item-h">
+            <span class="cr-badge" style="background:${a.color};margin:0">${esc(a.label)}</span>
+            <input type="text" value="${esc(a.label)}" data-al="${a.id}" title="Badge label" aria-label="Annotation label" maxlength="4">
+            <span style="font-size:11px;color:#5b6662;flex:1">${esc(a.type)}</span>
+            <button type="button" class="cr-mini-btn danger" data-ax="${a.id}" aria-label="Delete annotation">✕</button>
+          </div>
+          <input class="note" type="text" value="${esc(a.note || "")}" placeholder="Issue note (shown in legend)" data-an="${a.id}" aria-label="Issue note for ${esc(a.label)}">
+          <select class="det" data-ad="${a.id}" aria-label="Linked detail photo for ${esc(a.label)}">
+            <option value="">No linked detail photo</option>
+            ${others.map(o => `<option value="${o.id}"${a.detailId === o.id ? " selected" : ""}>Fig. ${N.get(o) || "?"}${o.cap ? " — " + esc(o.cap.slice(0, 28)) : ""}</option>`).join("")}
+          </select>
+        </div>`).join("")
+      : `<div class="cr-m-empty">Click or drag on the photo to add annotations.<br><br>Link annotations to other plate photos to automatically switch this photo to <b>Overall + Details</b>.</div>`;
+  }
+  const svgPt = e => {
+    const r = $("#ann-svg").getBoundingClientRect();
+    return [
+      Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)),
+      Math.max(0, Math.min(1, (e.clientY - r.top) / r.height))
+    ];
+  };
+  $("#ann-svg").onpointerdown = e => {
+    const p = P(annPid); if (!p) return;
+    const hit = e.target.closest("[data-aid]");
+    const [x, y] = svgPt(e);
+    if (hit) {
+      const a = p.ann.find(z => z.id === hit.dataset.aid);
+      if (a) {
+        annSel = a.id;
+        if (a.type === "pin") { annDrag = { mode: "move", a }; $("#ann-svg").setPointerCapture(e.pointerId); }
+        drawAnnModal();
+        return;
+      }
+    }
+    const a = { id: uid("a"), type: annTool, label: nextLabel(p), color: annCol, note: "", detailId: null };
+    if (annTool === "pin") { a.x = x; a.y = y; p.ann.push(a); annSel = a.id; annDrag = { mode: "move", a }; }
+    else if (annTool === "free") { a.pts = [[x, y]]; p.ann.push(a); annSel = a.id; annDrag = { mode: "free", a }; }
+    else { a.x1 = x; a.y1 = y; a.x2 = x; a.y2 = y; p.ann.push(a); annSel = a.id; annDrag = { mode: "shape", a }; }
+    $("#ann-svg").setPointerCapture(e.pointerId);
+    drawAnnModal();
+  };
+  $("#ann-svg").onpointermove = e => {
+    if (!annDrag) return;
+    const [x, y] = svgPt(e), a = annDrag.a;
+    if (annDrag.mode === "move") { a.x = x; a.y = y; }
+    else if (annDrag.mode === "shape") { a.x2 = x; a.y2 = y; }
+    else if (annDrag.mode === "free") {
+      const last = a.pts[a.pts.length - 1];
+      if (Math.hypot(x - last[0], y - last[1]) > 0.008) a.pts.push([x, y]);
+    }
+    const p = P(annPid); if (p) $("#ann-svg").innerHTML = annSVGInner(p, annSel);
+  };
+  $("#ann-svg").onpointerup = () => {
+    if (!annDrag) return;
+    const p = P(annPid), a = annDrag.a; annDrag = null;
+    if (p && (a.type === "circle" || a.type === "rect" || a.type === "arrow") && Math.hypot(a.x2 - a.x1, a.y2 - a.y1) < 0.015) {
+      p.ann = p.ann.filter(z => z.id !== a.id); annSel = null;
+    }
+    drawAnnModal();
+  };
+  $("#ann-modal").onclick = e => {
+    if (e.target.id === "ann-modal") { closeAnn(); return; }
+    const b = e.target.closest("button"); if (!b) return;
+    if (b.dataset.tool) { annTool = b.dataset.tool; $("#ann-modal").querySelectorAll("[data-tool]").forEach(x => x.classList.toggle("on", x === b)); }
+    else if (b.dataset.col) { annCol = b.dataset.col; $("#ann-modal").querySelectorAll(".cr-sw").forEach(x => x.classList.toggle("on", x === b)); }
+    else if (b.id === "ann-undo") { const p = P(annPid); if (p?.ann.length) { p.ann.pop(); annSel = null; drawAnnModal(); } }
+    else if (b.id === "ann-clr") { const p = P(annPid); if (p?.ann.length && confirm("Clear all annotations on this photo?")) { p.ann = []; annSel = null; drawAnnModal(); } }
+    else if (b.id === "ann-done") closeAnn();
+    else if (b.dataset.ax) { const p = P(annPid); if (p) { p.ann = p.ann.filter(z => z.id !== b.dataset.ax); if (annSel === b.dataset.ax) annSel = null; drawAnnModal(); } }
+  };
+  $("#ann-list").oninput = e => {
+    const p = P(annPid); if (!p) return;
+    const d = e.target.dataset;
+    if (d.al) { const a = p.ann.find(z => z.id === d.al); if (a) { a.label = e.target.value; $("#ann-svg").innerHTML = annSVGInner(p, annSel); } }
+    else if (d.an) { const a = p.ann.find(z => z.id === d.an); if (a) a.note = e.target.value; }
+  };
+  $("#ann-list").onchange = e => {
+    const p = P(annPid); if (!p) return;
+    if (e.target.dataset.ad) {
+      const a = p.ann.find(z => z.id === e.target.dataset.ad);
+      if (a) {
+        a.detailId = e.target.value || null;
+        if (a.detailId && !p.at && p.lay !== "o") p.lay = "o";
+      }
+    }
+  };
+  $("#ann-list").onmousedown = e => {
+    const it = e.target.closest(".cr-m-item");
+    if (it && it.dataset.aid !== annSel) {
+      annSel = it.dataset.aid;
+      $("#ann-list").querySelectorAll(".cr-m-item").forEach(x => x.classList.toggle("sel", x === it));
+      const p = P(annPid); if (p) $("#ann-svg").innerHTML = annSVGInner(p, annSel);
+    }
+  };
+  document.addEventListener("keydown", e => {
+    if (e.key === "Escape" && $("#ann-modal").classList.contains("open")) closeAnn();
+  });
+
+  buildAll();
+})();
+</script>
+{% endblock %}

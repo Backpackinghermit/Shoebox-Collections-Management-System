@@ -9,9 +9,38 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.config import AppConfig
-from app.models import AppSetting, AuditLog, FeatureFlag, User
-from app.modules import OPTIONAL_MODULES
+from app.models import AppSetting, AuditLog, User
 from app.security import hash_password
+
+DEFAULT_STUDIO_ACCENT_COLOR = "#2f7a68"
+DEFAULT_DROPOFF_TERMS = (
+    "By signing below, both parties confirm that the object described above was received on the date shown, "
+    "and that its condition at drop-off matches the condition noted above, except as recorded below."
+)
+DEFAULT_RETURN_TERMS = (
+    "By signing below, both parties confirm that the object described above was returned on the date shown "
+    "along with any accompanying housing or documentation noted above, except as recorded below."
+)
+DEFAULT_PROPOSAL_TERMS = (
+    "By signing below, the client or authorized representative approves the proposed conservation treatment, "
+    "materials, and fee estimate described above."
+)
+
+
+def get_studio_profile(db: Session) -> dict[str, str]:
+    """Return studio letterhead, theme accent color, and default receipt clauses."""
+    return {
+        "institution_name": get_setting(db, "institution_name", "Shoebox Conservation"),
+        "studio_address": get_setting(db, "studio_address", ""),
+        "studio_phone": get_setting(db, "studio_phone", ""),
+        "studio_email": get_setting(db, "studio_email", ""),
+        "studio_website": get_setting(db, "studio_website", ""),
+        "studio_accent_color": get_setting(db, "studio_accent_color", DEFAULT_STUDIO_ACCENT_COLOR)
+        or DEFAULT_STUDIO_ACCENT_COLOR,
+        "default_dropoff_terms": get_setting(db, "default_dropoff_terms", DEFAULT_DROPOFF_TERMS),
+        "default_return_terms": get_setting(db, "default_return_terms", DEFAULT_RETURN_TERMS),
+        "default_proposal_terms": get_setting(db, "default_proposal_terms", DEFAULT_PROPOSAL_TERMS),
+    }
 
 
 def is_setup_completed(db: Session) -> bool:
@@ -70,15 +99,15 @@ def complete_initial_setup(
     admin_username: str,
     admin_display_name: str,
     admin_password: str,
-    enable_exhibitions: bool,
-    enable_loans: bool,
-    enable_accessions: bool = False,
-    enable_condition_reports: bool = False,
-    enable_vocabularies: bool = False,
+    studio_address: str = "",
+    studio_phone: str = "",
+    studio_email: str = "",
+    studio_website: str = "",
+    studio_accent_color: str = DEFAULT_STUDIO_ACCENT_COLOR,
     backup_frequency: str,
     backup_dir: str | None = None,
 ) -> User:
-    """Create the initial admin account, feature flags, and baseline settings."""
+    """Create the initial admin account, studio profile, and baseline settings."""
     clean_username = admin_username.strip()
     if not clean_username:
         raise ValueError("Administrator username is required.")
@@ -105,8 +134,17 @@ def complete_initial_setup(
     db.add(admin)
     db.flush()
 
+    clean_color = (studio_accent_color or "").strip() or DEFAULT_STUDIO_ACCENT_COLOR
     defaults = {
-        "institution_name": institution_name.strip() or "My Institution",
+        "institution_name": institution_name.strip() or "My Conservation Studio",
+        "studio_address": (studio_address or "").strip()[:400],
+        "studio_phone": (studio_phone or "").strip()[:80],
+        "studio_email": (studio_email or "").strip()[:255],
+        "studio_website": (studio_website or "").strip()[:255],
+        "studio_accent_color": clean_color,
+        "default_dropoff_terms": DEFAULT_DROPOFF_TERMS,
+        "default_return_terms": DEFAULT_RETURN_TERMS,
+        "default_proposal_terms": DEFAULT_PROPOSAL_TERMS,
         "setup_completed": "true",
         "bind_host": config.default_host,
         "port": str(config.default_port),
@@ -118,22 +156,6 @@ def complete_initial_setup(
     }
     for k, v in defaults.items():
         set_setting(db, k, v, user_id=admin.id)
-
-    module_choices = {
-        "exhibitions": enable_exhibitions,
-        "loans": enable_loans,
-        "accessions": enable_accessions,
-        "condition_reports": enable_condition_reports,
-        "vocabularies": enable_vocabularies,
-    }
-    for key, mod in OPTIONAL_MODULES.items():
-        enabled = module_choices.get(key, mod.default_enabled)
-        flag = db.get(FeatureFlag, key)
-        if flag is None:
-            db.add(FeatureFlag(module_key=key, enabled=enabled, updated_by=admin.id))
-        else:
-            flag.enabled = enabled
-            flag.updated_by = admin.id
 
     db.add(
         AuditLog(

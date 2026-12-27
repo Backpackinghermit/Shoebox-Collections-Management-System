@@ -1,0 +1,434 @@
+{% extends "base.html" %}
+{% set is_return = ctx.receipt_type == 'return' %}
+{% set snap = ctx.snapshot %}
+{% block title %}{% if receipt %}Edit {{ receipt.receipt_number }}{% else %}New {{ receipt_type_label }} Receipt{% endif %} · {{ obj.accession_number }} · {{ institution_name }}{% endblock %}
+
+{% block content %}
+<style>
+  .rc-wrap { max-width: 960px; margin: 0 auto; padding: 18px 20px 64px; --rc-ac: {{ snap.ac or '#2f7a68' }}; }
+  .rc-topbar {
+    position: sticky; top: 0; z-index: 15;
+    background: var(--bg, #fff); border: 1px solid var(--border); border-radius: 10px;
+    padding: 12px 16px; margin-bottom: 18px;
+    box-shadow: 0 2px 10px rgba(0,0,0,0.06);
+  }
+  .rc-topbar-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  .rc-status-pill {
+    display: inline-flex; align-items: center; padding: 2px 9px; border-radius: 999px;
+    font-size: 11.5px; font-weight: 600; letter-spacing: 0.02em; text-transform: uppercase;
+  }
+  .rc-status-draft { background: #fef3c7; color: #92400e; border: 1px solid #f59e0b; }
+  .rc-status-final { background: #e6f4f0; color: #1f5f50; border: 1px solid #9fd0c3; }
+  .rc-type-pill {
+    display: inline-flex; align-items: center; padding: 2px 9px; border-radius: 999px;
+    font-size: 11.5px; font-weight: 600;
+    background: {{ '#eef2ff' if is_return else '#ecfdf5' }};
+    color: {{ '#3730a3' if is_return else '#065f46' }};
+    border: 1px solid {{ '#c7d2fe' if is_return else '#a7f3d0' }};
+  }
+  .rc-sync-row { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin-top: 10px; font-size: 13px; }
+  .rc-type-switch { display: inline-flex; gap: 6px; font-size: 12.5px; align-items: center; }
+
+  .rc-canvas {
+    background: #fff; color: #1d2321;
+    border: 1px solid var(--border); border-radius: 8px;
+    box-shadow: 0 2px 14px rgba(0,0,0,0.05);
+    padding: 36px 44px 44px;
+    font-family: Georgia, "Times New Roman", serif;
+  }
+  @media (max-width: 700px) { .rc-canvas { padding: 20px 18px 32px; } }
+  .rc-ui-font { font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  .rc-lh-preview { text-align: center; font-size: 13px; line-height: 1.35; color: #333; margin-bottom: 14px; min-height: 22px; }
+  .rc-lh-preview strong { font-size: 18px; color: #111; }
+  .rc-doc-title-row {
+    border-bottom: 2.5px solid var(--rc-ac); padding-bottom: 6px; margin-bottom: 14px;
+    display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  }
+  .rc-doc-title-input {
+    border: 0; background: transparent; font: 600 24px/1.2 Georgia, serif; color: #111;
+    flex: 1; min-width: 220px; padding: 2px 0;
+  }
+  .rc-doc-title-input:focus { outline: 2px solid var(--rc-ac); border-radius: 4px; padding: 2px 6px; }
+  .rc-details-box {
+    border: 1px solid var(--border); border-radius: 6px; padding: 8px 12px;
+    background: #f8faf9; margin-bottom: 18px;
+  }
+  .rc-details-box summary { cursor: pointer; font-weight: 600; font-size: 12.5px; color: var(--rc-ac); }
+  .rc-lh-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; margin-top: 10px; }
+  @media (max-width: 680px) { .rc-lh-grid { grid-template-columns: 1fr; } }
+  .rc-lh-grid label { display: block; font-size: 11.5px; color: #556; margin-bottom: 2px; }
+  .rc-lh-grid input[type="text"] { width: 100%; padding: 5px 8px; border: 1px solid #cbd2cf; border-radius: 5px; font-size: 13px; }
+  .rc-color-row { display: flex; align-items: center; gap: 8px; }
+  .rc-color-row input[type="color"] { width: 36px; height: 30px; border: 1px solid #cbd2cf; border-radius: 4px; padding: 0; cursor: pointer; }
+
+  .rc-sec { margin-top: 22px; }
+  .rc-sec h2 {
+    margin: 0 0 8px; font: 600 16px/1.25 Georgia, serif; color: var(--rc-ac);
+    border-bottom: 1px solid color-mix(in srgb, var(--rc-ac) 30%, transparent);
+    padding-bottom: 3px;
+  }
+  .rc-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 18px; }
+  @media (max-width: 640px) { .rc-grid-2 { grid-template-columns: 1fr; } }
+  .rc-field { display: flex; flex-direction: column; gap: 3px; }
+  .rc-field.span-2 { grid-column: 1 / -1; }
+  .rc-field label { font: 600 12.5px/1.3 Georgia, serif; color: #2b322f; }
+  .rc-input {
+    width: 100%; border: 1px solid transparent; border-bottom: 1px solid #9aa4a0;
+    background: #fcfdfd; padding: 5px 7px; border-radius: 3px 3px 0 0;
+    font: 14px/1.4 Georgia, serif; color: #1d2321;
+  }
+  .rc-input:hover { background: #fff; border-color: #d5d9d7; border-bottom-color: #777; }
+  .rc-input:focus { outline: 2px solid var(--rc-ac); border-color: var(--rc-ac); background: #fff; border-radius: 4px; }
+  textarea.rc-input { border: 1px solid #cbd2cf; border-radius: 4px; min-height: 68px; resize: vertical; }
+  select.rc-input { border: 1px solid #cbd2cf; border-radius: 4px; background: #fff; }
+  .rc-help { font: 12px/1.35 system-ui, sans-serif; color: #5b6662; margin: 3px 0 0; }
+
+  .rc-sig-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; margin-top: 8px; }
+  @media (max-width: 700px) { .rc-sig-grid { grid-template-columns: 1fr; } }
+  .rc-sig-card { border: 1px solid #d5d9d7; border-radius: 6px; padding: 14px; background: #fafcfb; }
+  .rc-sig-line {
+    border-bottom: 1px solid #777; height: 28px; margin-bottom: 4px;
+    display: flex; align-items: flex-end; justify-content: space-between;
+    font: italic 11.5px Georgia, serif; color: #6b7280; padding-bottom: 2px;
+  }
+</style>
+
+<main id="main-content" class="rc-wrap">
+  <form
+    id="rc-builder-form"
+    method="post"
+    action="{% if receipt %}/objects/{{ obj.id }}/receipts/{{ receipt.id }}/edit{% else %}/objects/{{ obj.id }}/receipts/new{% endif %}"
+    enctype="multipart/form-data"
+  >
+    <input type="hidden" name="receipt_type" value="{{ ctx.receipt_type }}">
+    <input type="hidden" name="status" id="rc-status-input" value="{{ ctx.status }}">
+    <input type="hidden" name="after_save" id="rc-after-save-input" value="finish">
+
+    {# Sticky Top Bar #}
+    <div class="rc-topbar">
+      <div class="rc-topbar-row">
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+          <a href="/objects/{{ obj.id }}?tab=custody" class="btn btn-sm">&larr; Back to {{ obj.accession_number }}</a>
+          <h1 style="margin:0;font-size:19px;">
+            {% if receipt %}Edit Receipt{% else %}New Receipt{% endif %}
+          </h1>
+          <span class="rc-type-pill">{{ receipt_type_label }}</span>
+          {% set cur_status = receipt.status if receipt else 'draft' %}
+          <span class="rc-status-pill {% if cur_status == 'draft' %}rc-status-draft{% else %}rc-status-final{% endif %}">
+            {{ cur_status }}
+          </span>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button type="submit" class="btn" onclick="prepareRcSubmit('draft', 'draft')">Save draft</button>
+          <button type="submit" class="btn" onclick="prepareRcSubmit('final', 'print')">Save &amp; print PDF</button>
+          <button type="submit" class="btn btn-primary" onclick="prepareRcSubmit('final', 'finish')">Save receipt</button>
+        </div>
+      </div>
+
+      {% if flash_message %}
+      <div class="flash-banner" role="status" style="margin-top:10px;margin-bottom:0;">{{ flash_message }}</div>
+      {% endif %}
+      {% if error_message %}
+      <div class="flash-banner error" role="alert" style="margin-top:10px;margin-bottom:0;">{{ error_message }}</div>
+      {% endif %}
+
+      <div class="rc-sync-row">
+        {% if not receipt %}
+        <div class="rc-type-switch">
+          <span style="color:var(--text-secondary);">Type:</span>
+          <a href="/objects/{{ obj.id }}/receipts/new?type=dropoff" class="chip {% if not is_return %}active{% endif %}">Drop-Off / Intake</a>
+          <a href="/objects/{{ obj.id }}/receipts/new?type=return" class="chip {% if is_return %}active{% endif %}">Return / Pick-Up</a>
+        </div>
+        {% endif %}
+
+        {% if not is_return and obj.accession_date is none %}
+        <label style="display:flex;align-items:center;gap:6px;cursor:pointer;margin:0;">
+          <input type="checkbox" name="set_intake_date" value="true" checked style="width:16px;height:16px;accent-color:var(--accent);">
+          <span>Set object <strong>Intake date</strong> to receipt date when finalized</span>
+        </label>
+        {% elif is_return and obj.status != completed_status %}
+        <label style="display:flex;align-items:center;gap:6px;cursor:pointer;margin:0;">
+          <input type="checkbox" name="mark_completed" value="true" checked style="width:16px;height:16px;accent-color:var(--accent);">
+          <span>Mark object <strong>Completed / Returned</strong> when finalized</span>
+        </label>
+        {% endif %}
+      </div>
+
+      <details style="margin-top:10px;font-size:12.5px;">
+        <summary style="cursor:pointer;color:var(--text-secondary);font-weight:500;">Attach signed scan / PDF to this receipt (optional)</summary>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:8px;">
+          <div>
+            <label for="rc-meta-att" style="display:block;font-size:11.5px;color:var(--text-secondary);margin-bottom:2px;">File (up to 250 MB)</label>
+            <input id="rc-meta-att" type="file" name="attachment" class="form-control" style="font-size:12.5px;padding:4px 6px;">
+          </div>
+          <div>
+            <label for="rc-meta-att-title" style="display:block;font-size:11.5px;color:var(--text-secondary);margin-bottom:2px;">Attachment title</label>
+            <input id="rc-meta-att-title" type="text" name="attachment_title" class="form-control" maxlength="255" placeholder="Defaults to receipt number &amp; date">
+          </div>
+        </div>
+      </details>
+    </div>
+
+    {# Full-Width Paper-Styled Receipt Canvas #}
+    <div class="rc-canvas" id="rc-canvas">
+      <div class="rc-lh-preview" id="rc-lh-preview"></div>
+      <div class="rc-doc-title-row">
+        <label for="rc-title" class="sr-only">Receipt title</label>
+        <input id="rc-title" type="text" name="title" class="rc-doc-title-input" maxlength="255" value="{{ ctx.title }}">
+        {% if receipt %}
+        <a href="/objects/{{ obj.id }}/receipts/{{ receipt.id }}/print" class="btn btn-sm rc-ui-font">Open Print / PDF View</a>
+        {% endif %}
+      </div>
+
+      <details class="rc-details-box rc-ui-font">
+        <summary>Customize receipt letterhead &amp; accent color</summary>
+        <div class="rc-lh-grid">
+          <div>
+            <label for="rc-ac">Accent color</label>
+            <div class="rc-color-row">
+              <input type="color" id="rc-ac" name="accent_color" value="{{ snap.ac or '#2f7a68' }}">
+              <span style="font-size:12px;color:#5b6662;">Used for headings &amp; print rules</span>
+            </div>
+          </div>
+          <div>
+            <label for="rc-lh0">Studio / Company name</label>
+            <input type="text" id="rc-lh0" name="lh_0" value="{{ snap.lh[0] }}">
+          </div>
+          <div>
+            <label for="rc-lh1">Address</label>
+            <input type="text" id="rc-lh1" name="lh_1" value="{{ snap.lh[1] }}">
+          </div>
+          <div>
+            <label for="rc-lh2">Phone</label>
+            <input type="text" id="rc-lh2" name="lh_2" value="{{ snap.lh[2] }}">
+          </div>
+          <div>
+            <label for="rc-lh3">Email</label>
+            <input type="text" id="rc-lh3" name="lh_3" value="{{ snap.lh[3] }}">
+          </div>
+          <div>
+            <label for="rc-lh4">Website</label>
+            <input type="text" id="rc-lh4" name="lh_4" value="{{ snap.lh[4] }}">
+          </div>
+        </div>
+      </details>
+
+      {# 1. Receipt Details #}
+      <section class="rc-sec" aria-label="Receipt metadata">
+        <div class="rc-grid-2">
+          <div class="rc-field">
+            <label for="rc-num">Receipt no.</label>
+            <input id="rc-num" type="text" name="receipt_number" class="rc-input" maxlength="80" value="{{ ctx.receipt_number }}">
+          </div>
+          <div class="rc-field">
+            <label for="rc-date">Date *</label>
+            <input id="rc-date" type="date" name="receipt_date" class="rc-input" required value="{{ ctx.receipt_date }}">
+          </div>
+          <div class="rc-field">
+            <label for="rc-time">Time (optional)</label>
+            <input id="rc-time" type="text" name="receipt_time" class="rc-input" maxlength="40" placeholder="e.g. 2:30 PM" value="{{ ctx.receipt_time }}">
+          </div>
+          <div class="rc-field">
+            <label for="rc-location">Transfer location</label>
+            <input id="rc-location" type="text" name="location_text" class="rc-input" maxlength="255" placeholder="Studio address or on-site location" value="{{ ctx.location_text }}">
+          </div>
+        </div>
+      </section>
+
+      {# 2. Client #}
+      <section class="rc-sec" aria-label="Client details">
+        <h2>Client</h2>
+        <div class="rc-grid-2">
+          <div class="rc-field">
+            <label for="rc-client-name">Client</label>
+            <input id="rc-client-name" type="text" name="client_name" class="rc-input" maxlength="200" value="{{ snap.client_name }}">
+          </div>
+          <div class="rc-field">
+            <label for="rc-contact">Contact person</label>
+            <input id="rc-contact" type="text" name="contact_person" class="rc-input" maxlength="160" value="{{ snap.contact_person }}">
+          </div>
+          <div class="rc-field">
+            <label for="rc-email">Email</label>
+            <input id="rc-email" type="text" name="client_email" class="rc-input" maxlength="255" value="{{ snap.email }}">
+          </div>
+          <div class="rc-field">
+            <label for="rc-phone">Phone</label>
+            <input id="rc-phone" type="text" name="client_phone" class="rc-input" maxlength="80" value="{{ snap.phone }}">
+          </div>
+        </div>
+      </section>
+
+      {# 3. Object #}
+      <section class="rc-sec" aria-label="Object details">
+        <h2>Object</h2>
+        <div class="rc-grid-2">
+          <div class="rc-field span-2">
+            <label for="rc-obj-title">Title</label>
+            <input id="rc-obj-title" type="text" name="object_title" class="rc-input" maxlength="255" value="{{ snap.object_title }}">
+          </div>
+          <div class="rc-field">
+            <label for="rc-acc">Object / Job No.</label>
+            <input id="rc-acc" type="text" name="accession_number" class="rc-input" maxlength="100" value="{{ snap.accession_number }}">
+          </div>
+          <div class="rc-field">
+            <label for="rc-cref">Client Ref No.</label>
+            <input id="rc-cref" type="text" name="client_reference" class="rc-input" maxlength="100" value="{{ snap.client_reference }}">
+          </div>
+          <div class="rc-field">
+            <label for="rc-maker">Artist / maker</label>
+            <input id="rc-maker" type="text" name="maker" class="rc-input" maxlength="255" value="{{ snap.maker }}">
+          </div>
+          <div class="rc-field">
+            <label for="rc-period">Date / period</label>
+            <input id="rc-period" type="text" name="period" class="rc-input" maxlength="120" value="{{ snap.period }}">
+          </div>
+          <div class="rc-field">
+            <label for="rc-dim">Dimensions</label>
+            <input id="rc-dim" type="text" name="dimensions" class="rc-input" maxlength="255" value="{{ snap.dimensions }}">
+          </div>
+          <div class="rc-field">
+            <label for="rc-mat">Materials</label>
+            <input id="rc-mat" type="text" name="materials" class="rc-input" maxlength="500" value="{{ snap.materials }}">
+          </div>
+          <div class="rc-field span-2">
+            <label for="rc-items">{% if is_return %}Also returned (housing, frame, crate, keys, docs){% else %}Also received (housing, frame, crate, keys, docs){% endif %}</label>
+            <input id="rc-items" type="text" name="accompanying_items" class="rc-input" placeholder="e.g. Custom padded travel box, hanging cleats, provenance folder" value="{{ ctx.accompanying_items }}">
+          </div>
+        </div>
+      </section>
+
+      {# 4. Linked Condition Report & Summary #}
+      <section class="rc-sec" aria-label="Condition report reference">
+        <h2>Condition report</h2>
+        <div class="rc-grid-2">
+          <div class="rc-field span-2">
+            <label for="rc-cr-id">Link saved Condition Report (optional)</label>
+            <select id="rc-cr-id" name="condition_report_id" class="rc-input">
+              <option value="">— None linked —</option>
+              {% for cr in condition_reports %}
+              <option value="{{ cr.id }}" {% if ctx.condition_report_id == cr.id %}selected{% endif %}>
+                {{ cr.report_number or ("Report #" ~ cr.id) }} · {{ cr.checked_date.isoformat() }} · {{ cr.overall_condition }}{% if cr.status == 'draft' %} (Draft){% endif %}
+              </option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="rc-field">
+            <label for="rc-rep-num">Referenced report no.</label>
+            <input id="rc-rep-num" type="text" name="report_number" class="rc-input" maxlength="80" value="{{ snap.report_number }}">
+          </div>
+          <div class="rc-field">
+            <label for="rc-rep-date">Referenced report date</label>
+            <input id="rc-rep-date" type="date" name="report_date" class="rc-input" value="{{ snap.report_date }}">
+          </div>
+          <div class="rc-field span-2">
+            <label for="rc-cond-sum">Condition summary at transfer</label>
+            <textarea id="rc-cond-sum" name="condition_summary" class="rc-input" rows="2" placeholder="Optional concise condition summary printed beneath the report reference">{{ ctx.condition_summary }}</textarea>
+          </div>
+        </div>
+      </section>
+
+      {# 5. Acknowledgment Terms #}
+      <section class="rc-sec" aria-label="Receipt acknowledgment terms">
+        <h2>Acknowledgment &amp; terms</h2>
+        <div class="rc-field">
+          <label for="rc-terms" class="sr-only">Receipt acknowledgment text</label>
+          <textarea id="rc-terms" name="terms_text" class="rc-input" rows="3">{{ ctx.terms_text }}</textarea>
+          <p class="rc-help">Default clauses can be customized anytime in Studio &amp; network settings.</p>
+        </div>
+      </section>
+
+      {# 6. Exceptions / Notes #}
+      <section class="rc-sec" aria-label="Exceptions or notes">
+        <h2>{% if is_return %}Exceptions or notes at return (write “None” if none){% else %}Exceptions or notes at drop-off (write “None” if none){% endif %}</h2>
+        <div class="rc-field">
+          <label for="rc-exceptions" class="sr-only">Exceptions or notes</label>
+          <textarea id="rc-exceptions" name="exceptions_notes" class="rc-input" rows="3" placeholder="Leave blank to print 3 ruled lines for handwritten notes on paper.">{{ ctx.exceptions_notes }}</textarea>
+        </div>
+      </section>
+
+      {# 7. Signatures #}
+      <section class="rc-sec" aria-label="Signatures">
+        <h2>Signatures</h2>
+        <div class="rc-sig-grid">
+          <div class="rc-sig-card">
+            <div style="font:600 13.5px Georgia, serif;margin-bottom:10px;">Client or authorized representative</div>
+            <div class="rc-sig-line"><span>Signature</span><span>Date</span></div>
+            <div class="rc-grid-2" style="margin-top:10px;">
+              <div class="rc-field">
+                <label for="rc-cl-printed">Printed name</label>
+                <input id="rc-cl-printed" type="text" name="client_printed_name" class="rc-input" maxlength="160" value="{{ ctx.client_printed_name }}">
+              </div>
+              <div class="rc-field">
+                <label for="rc-cl-title">Title</label>
+                <input id="rc-cl-title" type="text" name="client_title" class="rc-input" maxlength="120" value="{{ ctx.client_title }}">
+              </div>
+            </div>
+          </div>
+
+          <div class="rc-sig-card">
+            <div id="rc-studio-sig-heading" style="font:600 13.5px Georgia, serif;margin-bottom:10px;">{{ snap.lh[0] or "Conservator" }}</div>
+            <div class="rc-sig-line"><span>Signature</span><span>Date</span></div>
+            <div class="rc-grid-2" style="margin-top:10px;">
+              <div class="rc-field">
+                <label for="rc-cons-printed">Printed name</label>
+                <input id="rc-cons-printed" type="text" name="conservator_printed_name" class="rc-input" maxlength="160" value="{{ ctx.conservator_printed_name }}">
+              </div>
+              <div class="rc-field">
+                <label for="rc-cons-title">Title</label>
+                <input id="rc-cons-title" type="text" name="conservator_title" class="rc-input" maxlength="120" value="{{ ctx.conservator_title }}">
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </form>
+</main>
+
+<script type="application/json" id="rc-cond-reports">{{ cond_reports_json | tojson }}</script>
+<script>
+(() => {
+  const $ = s => document.querySelector(s);
+  const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const condReports = JSON.parse($("#rc-cond-reports").textContent || "[]");
+
+  window.prepareRcSubmit = function (status, afterSave) {
+    $("#rc-status-input").value = status;
+    $("#rc-after-save-input").value = afterSave;
+  };
+
+  function syncLetterhead() {
+    const ac = $("#rc-ac").value || "#2f7a68";
+    $(".rc-wrap").style.setProperty("--rc-ac", ac);
+    const lines = [0, 1, 2, 3, 4].map(i => ($("#rc-lh" + i)?.value || "").trim()).filter(Boolean);
+    $("#rc-lh-preview").innerHTML = lines.length
+      ? lines.map((l, idx) => idx === 0 ? `<strong>${esc(l)}</strong>` : esc(l)).join("<br>")
+      : `<span style="color:#88928f;font-style:italic;">No studio letterhead set — expand below to customize</span>`;
+    const first = ($("#rc-lh0")?.value || "").trim();
+    $("#rc-studio-sig-heading").textContent = first || "Conservator";
+  }
+
+  $("#rc-ac").addEventListener("input", syncLetterhead);
+  for (let i = 0; i < 5; i++) {
+    const el = $("#rc-lh" + i);
+    if (el) el.addEventListener("input", syncLetterhead);
+  }
+
+  $("#rc-cr-id").addEventListener("change", e => {
+    const id = Number(e.target.value);
+    if (!id) return;
+    const found = condReports.find(r => r.id === id);
+    if (!found) return;
+    $("#rc-rep-num").value = found.report_number || "";
+    $("#rc-rep-date").value = found.checked_date || "";
+    if (!$("#rc-cond-sum").value.trim()) {
+      $("#rc-cond-sum").value = found.summary_notes
+        ? `${found.overall_condition} — ${found.summary_notes}`
+        : found.overall_condition;
+    }
+  });
+
+  syncLetterhead();
+})();
+</script>
+{% endblock %}
