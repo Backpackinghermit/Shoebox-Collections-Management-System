@@ -338,11 +338,65 @@ def test_installer_and_docs_cover_domain_firewall_and_stop_running_service() -> 
     assert "function PrepareToInstall" in iss
     assert '/End /TN "ShoeboxServer"' in iss
     assert '/F /IM "{#MyAppExeName}"' in iss
+    assert 'Name: "autostart_service";' in iss
+    autostart_line = next(ln for ln in iss.splitlines() if 'Name: "autostart_service";' in ln)
+    assert "Flags: unchecked" in autostart_line
+    assert "Flags: checkedonce" not in autostart_line
 
     install_guide = (REPO_ROOT / "docs" / "INSTALL_GUIDE.md").read_text(encoding="utf-8")
     readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
     assert "Private" in install_guide and "Domain" in install_guide and "Public" in install_guide
     assert "Private" in readme and "Domain" in readme and "Public" in readme
+
+
+def test_windows_tray_autostart_registry_helpers() -> None:
+    import run as launcher
+
+    store: dict[tuple[str, str], str] = {}
+
+    class _FakeKey:
+        def __init__(self, path: str) -> None:
+            self.path = path
+
+        def __enter__(self) -> "_FakeKey":
+            return self
+
+        def __exit__(self, *_args: object) -> bool:
+            return False
+
+    class _FakeWinreg:
+        HKEY_CURRENT_USER = "HKCU"
+        KEY_READ = 1
+        KEY_SET_VALUE = 2
+        REG_SZ = 1
+
+        def OpenKey(self, _hive: str, path: str, _res: int, _acc: int) -> _FakeKey:
+            return _FakeKey(path)
+
+        def QueryValueEx(self, key: _FakeKey, name: str) -> tuple[str, int]:
+            k = (key.path, name)
+            if k not in store:
+                raise FileNotFoundError(name)
+            return store[k], self.REG_SZ
+
+        def SetValueEx(self, key: _FakeKey, name: str, _res: int, _typ: int, val: str) -> None:
+            store[(key.path, name)] = val
+
+        def DeleteValue(self, key: _FakeKey, name: str) -> None:
+            k = (key.path, name)
+            if k not in store:
+                raise FileNotFoundError(name)
+            del store[k]
+
+    fake = _FakeWinreg()
+    assert launcher._get_windows_autostart_enabled(winreg_mod=fake) is False
+    assert launcher._set_windows_autostart(True, exe_path=r"C:\Program Files\Shoebox\Shoebox.exe", winreg_mod=fake) is True
+    assert launcher._get_windows_autostart_enabled(winreg_mod=fake) is True
+    assert store[(launcher._WINDOWS_RUN_KEY, launcher._WINDOWS_RUN_VALUE)] == r'"C:\Program Files\Shoebox\Shoebox.exe" --no-browser'
+    assert launcher._set_windows_autostart(False, winreg_mod=fake) is False
+    assert launcher._get_windows_autostart_enabled(winreg_mod=fake) is False
+    # Idempotent disable when already absent
+    assert launcher._set_windows_autostart(False, winreg_mod=fake) is False
 
 
 def test_expanded_date_parsing_and_bce_ce_chronological_sort(client: TestClient) -> None:

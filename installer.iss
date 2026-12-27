@@ -44,7 +44,7 @@ Name: "{commonappdata}\Shoebox"; Permissions: users-modify; Check: IsAdminInstal
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription: "Additional shortcuts:"; Flags: checkedonce
-Name: "autostart_service"; Description: "Start Shoebox automatically when this computer boots (keeps it online even when logged out)"; GroupDescription: "Shared / Always-On Host:"; Flags: checkedonce; Check: IsAdminInstallMode
+Name: "autostart_service"; Description: "Start Shoebox automatically when this computer boots (keeps it online even when logged out)"; GroupDescription: "Shared / Always-On Host:"; Flags: unchecked; Check: IsAdminInstallMode
 
 [Files]
 Source: "dist\Shoebox\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs

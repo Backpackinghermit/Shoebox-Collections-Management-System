@@ -82,6 +82,59 @@ def _build_tray_icon_image():
     return img
 
 
+_WINDOWS_RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+_WINDOWS_RUN_VALUE = "Shoebox"
+
+
+def _load_winreg(winreg_mod=None):
+    if winreg_mod is not None:
+        return winreg_mod
+    if sys.platform != "win32":
+        return None
+    try:
+        import winreg  # type: ignore[import-not-found]
+        return winreg
+    except ImportError:
+        return None
+
+
+def _get_windows_autostart_enabled(winreg_mod=None) -> bool:
+    """Return True if Shoebox is registered under HKCU Run for automatic sign-in startup."""
+    wr = _load_winreg(winreg_mod)
+    if wr is None:
+        return False
+    try:
+        with wr.OpenKey(wr.HKEY_CURRENT_USER, _WINDOWS_RUN_KEY, 0, wr.KEY_READ) as key:
+            val, _ = wr.QueryValueEx(key, _WINDOWS_RUN_VALUE)
+            return bool(str(val or "").strip())
+    except (FileNotFoundError, OSError):
+        return False
+
+
+def _set_windows_autostart(
+    enabled: bool,
+    exe_path: str | None = None,
+    winreg_mod=None,
+) -> bool:
+    """Enable or disable per-user Windows sign-in startup for Shoebox."""
+    wr = _load_winreg(winreg_mod)
+    if wr is None:
+        return False
+    try:
+        with wr.OpenKey(wr.HKEY_CURRENT_USER, _WINDOWS_RUN_KEY, 0, wr.KEY_SET_VALUE) as key:
+            if enabled:
+                target_exe = exe_path or sys.executable
+                wr.SetValueEx(key, _WINDOWS_RUN_VALUE, 0, wr.REG_SZ, f'"{target_exe}" --no-browser')
+                return True
+            try:
+                wr.DeleteValue(key, _WINDOWS_RUN_VALUE)
+            except FileNotFoundError:
+                pass
+            return False
+    except OSError:
+        return _get_windows_autostart_enabled(wr)
+
+
 def _run_with_system_tray(
     server: uvicorn.Server,
     *,
@@ -109,16 +162,28 @@ def _run_with_system_tray(
         except Exception:
             pass
 
+    def _on_toggle_autostart(_icon, _item) -> None:
+        _set_windows_autostart(not _get_windows_autostart_enabled())
+
     def _on_quit(icon, _item) -> None:
         server.should_exit = True
         icon.stop()
 
-    menu = pystray.Menu(
+    menu_items = [
         pystray.MenuItem("Open Shoebox", _on_open, default=True),
         pystray.MenuItem(f"Running on port {port}", None, enabled=False),
-        pystray.Menu.SEPARATOR,
-        pystray.MenuItem("Quit", _on_quit),
-    )
+    ]
+    if sys.platform == "win32" and getattr(sys, "frozen", False):
+        menu_items.append(pystray.Menu.SEPARATOR)
+        menu_items.append(
+            pystray.MenuItem(
+                "Start automatically when I sign in",
+                _on_toggle_autostart,
+                checked=lambda _item: _get_windows_autostart_enabled(),
+            )
+        )
+    menu_items.extend([pystray.Menu.SEPARATOR, pystray.MenuItem("Quit", _on_quit)])
+    menu = pystray.Menu(*menu_items)
 
     try:
         icon = pystray.Icon(
