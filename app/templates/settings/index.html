@@ -178,6 +178,51 @@
               </div>
             </div>
           </details>
+
+          {% if win_service and win_service.supported %}
+          <div style="border:1px solid var(--border);border-radius:6px;padding:14px 16px;background:var(--bg);display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;">
+            <div style="flex:1;min-width:240px;">
+              <div style="display:flex;align-items:center;gap:8px;margin-bottom:4px;flex-wrap:wrap;">
+                <strong style="font-size:14px;">Always-on background server (Windows)</strong>
+                {% if win_service.installed and win_service.running %}
+                <span class="status-dot dot-green" style="font-size:12.5px;">Always-on service active</span>
+                {% elif win_service.installed %}
+                <span class="status-dot dot-blue" style="font-size:12.5px;">Always-on service installed</span>
+                {% else %}
+                <span class="status-dot dot-neutral" style="font-size:12.5px;">On-demand desktop mode</span>
+                {% endif %}
+              </div>
+              <div class="form-help" style="margin:0;">
+                {% if win_service.installed %}
+                The <span class="mono">{{ win_service.task_name }}</span> background task starts Shoebox automatically when this computer boots and allows Private/Domain network access.
+                {% else %}
+                Shoebox currently runs only when you open it. Enabling the background service asks Windows for Administrator approval (UAC), turns on network sharing, adds the Private/Domain firewall rule, and keeps your existing database folder right where it is — no files need to be moved.
+                {% endif %}
+              </div>
+            </div>
+            <div>
+              {% if win_service.installed %}
+              <button
+                type="submit"
+                formaction="/settings/service/disable"
+                formmethod="post"
+                class="btn btn-sm"
+                style="color:var(--chip-red);"
+                {% if demo_mode %}disabled{% endif %}
+                onclick="return confirm('Remove the Windows always-on background service and firewall rule? Shoebox will run only when you open it.');"
+              >Remove always-on background service…</button>
+              {% else %}
+              <button
+                type="submit"
+                formaction="/settings/service/enable"
+                formmethod="post"
+                class="btn btn-sm"
+                {% if demo_mode %}disabled{% endif %}
+              >Enable always-on background service…</button>
+              {% endif %}
+            </div>
+          </div>
+          {% endif %}
         </section>
 
         <div style="display:flex;justify-content:flex-end;">

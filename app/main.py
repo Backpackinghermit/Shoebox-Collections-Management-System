@@ -85,6 +85,7 @@ _DEMO_BLOCKED_PREFIXES = (
     "/settings/backup/dismiss-error",
     "/settings/import/",
     "/settings/general",
+    "/settings/service/",
     "/settings/users/",
     "/profile/password",
 )

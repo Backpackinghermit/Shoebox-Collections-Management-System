@@ -61,6 +61,11 @@ from app.services.settings_service import (
     update_user_account,
 )
 from app.services.setup_service import get_setting, is_setup_completed
+from app.services.windows_service import (
+    disable_windows_background_service,
+    enable_windows_background_service,
+    get_windows_service_status,
+)
 
 router = APIRouter()
 
@@ -88,6 +93,8 @@ SETTINGS_MESSAGES: dict[str, str] = {
     "restored": "Collection database and media files restored from backup archive.",
     "obj_restored": "Object restored to the active collection (In storage).",
     "deleted": "Object permanently deleted.",
+    "service_enabled": "Always-on background service enabled and Windows Firewall rule added. Network sharing is on and the background server is starting automatically.",
+    "service_disabled": "Always-on background service and Windows Firewall rule removed. Shoebox will now run only when you open it.",
 }
 
 
@@ -139,6 +146,7 @@ def settings_general_page(
         {
             **_base_settings_ctx(db, current_user, section="general", msg=msg, err=err),
             "net": net_ctx,
+            "win_service": get_windows_service_status(),
             "backup_frequency": get_setting(db, "backup_frequency", "daily"),
         },
     )
@@ -197,6 +205,32 @@ def regenerate_https_cert_route(
     )
     db.commit()
     return RedirectResponse(url="/settings?msg=cert_generated", status_code=303)
+
+
+@router.post("/settings/service/enable")
+def enable_windows_service_route(
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_admin),
+):
+    try:
+        enable_windows_background_service(db, request.app.state.config, actor=current_user)
+    except (ValueError, PermissionError, RuntimeError) as exc:
+        return _redirect_with_error("/settings", exc)
+    return RedirectResponse(url="/settings?msg=service_enabled", status_code=303)
+
+
+@router.post("/settings/service/disable")
+def disable_windows_service_route(
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_admin),
+):
+    try:
+        disable_windows_background_service(db, request.app.state.config, actor=current_user)
+    except (ValueError, PermissionError, RuntimeError) as exc:
+        return _redirect_with_error("/settings", exc)
+    return RedirectResponse(url="/settings?msg=service_disabled", status_code=303)
 
 
 # ---------------------------------------------------------------------------
